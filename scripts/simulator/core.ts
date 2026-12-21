@@ -104,6 +104,7 @@ function emptyMetrics() {
     offers_accepted: 0,
     offers_ignored: 0,
     offers_rejected: 0,
+    foreign_offers_declined: 0,   // offers for orders outside this run (e.g. a live demo order), handed back
     accept_conflicts: 0,          // 409 on accept (expired / already taken) - expected under races
     late_accept_probes: 0,
     late_accept_rejected: 0,      // must equal probes
@@ -261,7 +262,7 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
         for (const off of res.data?.offers ?? []) {
           if (r.seenOffers.has(off.offer_id)) continue;
           r.seenOffers.add(off.offer_id);
-          m.offers_seen++;
+          if (orders.has(off.order_id)) m.offers_seen++;
           const o = orders.get(off.order_id);
           if (o && !o.firstOfferAt) o.firstOfferAt = Date.now();
           void handleOffer(r, off, o);
@@ -272,6 +273,15 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   };
 
   const handleOffer = async (r: RiderState, off: { offer_id: string; order_id: string; batch?: boolean }, o?: OrderState) => {
+    // Simulated riders only carry this run's orders. Real customers' (or another run's) orders that
+    // the dispatcher offers to a nearby sim rider are declined through the real reject endpoint, so
+    // dispatch moves on to the next rider instead of stranding the order with a rider that vanishes
+    // when the run ends. Not counted in this run's metrics.
+    if (!o) {
+      await http('POST', `/api/riders/${r.a.id}/offers/${off.offer_id}/reject`, r.a.token, {});
+      m.foreign_offers_declined++;
+      return;
+    }
     const roll = rnd();
     if (roll < cfg.rejectProbability) {
       await http('POST', `/api/riders/${r.a.id}/offers/${off.offer_id}/reject`, r.a.token, {});

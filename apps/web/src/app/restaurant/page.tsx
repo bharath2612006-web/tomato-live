@@ -146,9 +146,11 @@ export default function Kitchen() {
             </div>
             <ul className="min-h-0 flex-1 divide-y overflow-y-auto scrollbar-thin">
               {(done.data?.orders ?? []).map((o: Order) => (
-                <li key={o.id} className="flex items-center justify-between px-3 py-2 text-xs">
-                  <span className="font-mono">#{shortId(o.id)}</span>
-                  <span className="tnum text-muted-foreground">{shortTime(o.delivered_at ?? o.cancelled_at)}</span>
+                <li key={o.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                  <span className="min-w-0">
+                    <span className="block font-mono">#{shortId(o.id)}</span>
+                    <span className="block whitespace-nowrap tnum text-muted-foreground">{shortTime(o.delivered_at ?? o.cancelled_at)}</span>
+                  </span>
                   <StatusPill status={o.status} />
                 </li>
               ))}

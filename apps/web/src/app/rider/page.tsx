@@ -233,9 +233,20 @@ export default function RiderApp() {
           <div className="grid grid-cols-3 divide-x border-b text-center">
             <div className="px-2 py-2.5">
               <p className="text-[11px] text-muted-foreground">Capacity</p>
-              <div className="mt-1 flex justify-center gap-1" aria-label={`${p?.load ?? 0} of ${p?.capacity ?? 0} slots used`}>
-                {Array.from({ length: p?.capacity ?? 2 }).map((_, i) => <span key={i} className={cn("h-2 w-5 rounded-full", i < (p?.load ?? 0) ? "bg-brand" : "bg-muted")} />)}
-              </div>
+              {(() => {
+                // A pending offer reserves a slot (the server's capacity hold), so load can exceed active orders.
+                const load = p?.load ?? 0;
+                const carrying = p?.active_orders.length ?? 0;
+                const held = Math.max(0, load - carrying);
+                return (
+                  <>
+                    <div className="mt-1 flex justify-center gap-1" aria-label={`${load} of ${p?.capacity ?? 0} slots used${held ? `, ${held} held for an offer` : ""}`}>
+                      {Array.from({ length: p?.capacity ?? 2 }).map((_, i) => <span key={i} className={cn("h-2 w-5 rounded-full", i < carrying ? "bg-brand" : i < load ? "bg-brand/35" : "bg-muted")} />)}
+                    </div>
+                    {held > 0 && <p className="mt-0.5 text-[10px] text-muted-foreground">{held} held for offer</p>}
+                  </>
+                );
+              })()}
             </div>
             <div className="px-2 py-2.5"><p className="text-[11px] text-muted-foreground">Active</p><p className="tnum text-base font-semibold">{p?.active_orders.length ?? 0}</p></div>
             <div className="px-2 py-2.5"><p className="text-[11px] text-muted-foreground">Delivered today</p><p className="tnum text-base font-semibold">{p?.stats.delivered_today ?? 0}</p></div>

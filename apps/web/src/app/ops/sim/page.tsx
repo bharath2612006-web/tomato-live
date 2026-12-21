@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, CircleX, Download, Loader2, Map as MapIcon, Pause, Play, RotateCcw, Square } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell/app-shell";
@@ -48,13 +48,21 @@ export default function SimLab() {
   const [resetOpen, setResetOpen] = useState(false);
 
   const preset = presets.data?.presets.find((p) => p.id === presetId);
+  // When the page attaches to an existing run, show that run's scenario and parameters, not the default preset.
+  const attached = useRef<string | null>(null);
+  useEffect(() => {
+    if (run?.id && run.preset && attached.current !== run.id) {
+      attached.current = run.id;
+      setPresetId(run.preset);
+    }
+  }, [run?.id, run?.preset]);
   useEffect(() => {
     if (!presets.data || !preset) return;
-    const d = { ...presets.data.defaults, ...preset };
+    const d = { ...presets.data.defaults, ...preset, ...(run?.preset === presetId ? run?.overrides ?? {} : {}) };
     setValues(Object.fromEntries(FIELDS.map((f) => [f.key, d[f.key]])));
     setPrep(d.prepSeconds ?? [3, 8]);
     setCenter(d.center ?? { lat: 12.9716, lng: 77.5946 });
-  }, [presetId, presets.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [presetId, presets.data, run?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Attach to an active run on load.
   useEffect(() => {

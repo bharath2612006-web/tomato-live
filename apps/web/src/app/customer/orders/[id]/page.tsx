@@ -125,7 +125,7 @@ export default function TrackOrder() {
             <Link href="/customer/orders" className="inline-flex h-8 items-center gap-1 rounded-lg border bg-card px-2.5 text-sm font-medium shadow-xs hover:bg-muted"><ArrowLeft className="size-4" /> Orders</Link>
             <span className="rounded-lg border bg-card px-1 shadow-xs"><LiveDot status={status} /></span>
           </div>
-          <p className="absolute bottom-2 left-3 rounded bg-card/90 px-2 py-0.5 text-[11px] text-muted-foreground">Dashed line: estimated path, not a routed road path</p>
+          <p className="absolute bottom-10 left-3 max-w-[calc(100%-4.5rem)] rounded bg-card/90 px-2 py-0.5 text-[11px] text-muted-foreground sm:bottom-2">Dashed line: estimated path, not a routed road path</p>
         </div>
 
         <section className="min-h-0 overflow-y-auto border-l bg-card scrollbar-thin" aria-label="Order status">
