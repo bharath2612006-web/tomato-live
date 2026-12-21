@@ -236,5 +236,8 @@ against PostGIS and Redis service containers, then the production and Docker bui
   `LLM_API_KEY`, support runs in a clearly labelled deterministic mode.
 - There are no refresh tokens; sessions expire after 12 h.
 - Load tests ran on one laptop. No multi-instance deployment has been measured.
+- When the host is CPU-starved (load average above 30 on the 8 GB test laptop), Postgres pool
+  acquisition times out (10 s): some location pings return 500 and the outbox relay lags (seen:
+  377 events, 31 s) before it catches up. Invariants stayed at zero throughout.
 - With `ENABLE_EVAL_ENDPOINTS=true` and the public webhook secret, anyone who can reach the
   API can create test actors and pay orders. Use isolated data ([`docs/security.md`](docs/security.md)).
