@@ -61,7 +61,7 @@ services:
       context: .
       dockerfile: infrastructure/docker/web.Dockerfile
       args: { NEXT_PUBLIC_API_URL: "http://localhost:4100" }
-    ports: ["3100:3000"]
+    ports: ["3200:3000"]
     depends_on: [api]
 volumes:
   pgdata:

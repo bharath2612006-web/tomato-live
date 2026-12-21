@@ -14,7 +14,7 @@ const schema = z.object({
   JWT_SECRET: z.string().min(16).default('dev-only-jwt-secret-change-me-please'),
   JWT_TTL_SECONDS: z.coerce.number().int().default(12 * 3600),
   EVAL_TOKEN_TTL_SECONDS: z.coerce.number().int().default(48 * 3600),
-  CORS_ORIGINS: z.string().default('http://localhost:3100,http://127.0.0.1:3100'),
+  CORS_ORIGINS: z.string().default('http://localhost:3200,http://127.0.0.1:3200'),
   ENABLE_EVAL_ENDPOINTS: bool(false),
   ENABLE_DEMO_FEATURES: bool(false),
   WEBHOOK_SECRET: z.string().default('whsec_aiopen_r2_test'),
