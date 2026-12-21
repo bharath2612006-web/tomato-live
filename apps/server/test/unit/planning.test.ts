@@ -75,8 +75,14 @@ describe('ETA', () => {
     expect(close.confidence).toBe('high');
   });
   it('flags stale locations and lowers confidence', () => {
+    const e = computeEta({ ...base, status: 'PICKED_UP', rider: { ...off(A, 2000, 0), last_seen: new Date(now - 30_000).toISOString() } });
+    expect(e).toMatchObject({ stale_location: true, confidence: 'medium' });
+    expect(e.eta_minutes).not.toBeNull();
+  });
+  it('refuses to give an ETA once the rider is offline (no invented numbers)', () => {
     const e = computeEta({ ...base, status: 'PICKED_UP', rider: { ...off(A, 2000, 0), last_seen: new Date(now - 90_000).toISOString() } });
-    expect(e).toMatchObject({ stale_location: true, confidence: 'low' });
+    expect(e).toMatchObject({ stale_location: true, confidence: 'none', eta_minutes: null, eta_at: null });
+    expect(e.note).toMatch(/no reliable ETA/);
   });
   it('adds the other stops of a batched route', () => {
     const solo = computeEta({ ...base, status: 'READY', rider: { ...A, last_seen: new Date(now).toISOString() } });

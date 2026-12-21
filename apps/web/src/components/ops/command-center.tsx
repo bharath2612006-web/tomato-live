@@ -98,7 +98,7 @@ export function CommandCenter() {
         </div>
       }
     >
-      <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:overflow-hidden">
         <div className="grid shrink-0 grid-cols-2 divide-x divide-y border-b bg-card sm:grid-cols-5 sm:divide-y-0 xl:grid-cols-10">
           <Metric label="Active orders" value={o?.orders.active} hint={o ? `${o.orders.last_hour} in last hour` : undefined} />
           <Metric label="Unassigned" value={o?.orders.unassigned} tone={o?.orders.unassigned > 20 ? "warn" : "default"} hint="READY, no rider" />
@@ -112,8 +112,8 @@ export function CommandCenter() {
           <Metric label="Avg delivery" value={o?.avg_delivery_min} digits={1} suffix=" min" hint={`${locRate} pings/s live`} />
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <div className="relative h-[58vh] min-h-0 lg:h-auto lg:flex-1">
+        <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
+          <div className="relative h-[70vh] min-h-[420px] shrink-0 lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink">
             <MapCanvas className="absolute inset-0" zoom={12}>
               <OpsMapLayers data={mapQ.data} layers={layers} statuses={statuses} interp={interp} selection={selection} follow={follow} onSelect={(s) => { setSelection(s); if (s?.kind !== "rider") setFollow(null); }} />
               <MapToolbar
@@ -128,7 +128,7 @@ export function CommandCenter() {
             <Legend data={mapQ.data} />
           </div>
 
-          <aside className="flex h-[60vh] min-h-0 flex-col border-t bg-card lg:h-auto lg:w-[360px] lg:border-l lg:border-t-0 xl:w-[390px]">
+          <aside className="flex h-[70vh] shrink-0 flex-col border-t bg-card lg:h-auto lg:w-[360px] lg:border-l lg:border-t-0 xl:w-[390px]">
             <AnimatePresence mode="wait" initial={false}>
               {selection ? (
                 <motion.div key={`${selection.kind}-${selection.id}`} initial={{ x: 16, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 16, opacity: 0 }} transition={{ duration: 0.16 }} className="h-full min-h-0">
@@ -203,7 +203,7 @@ function MapToolbar({ data, layers, toggle, statuses, setStatuses, onPick }: {
             onBlur={() => setTimeout(() => setOpen(false), 150)}
             placeholder="Order id, rider, restaurant"
             aria-label="Search the map"
-            className="h-8 w-60 rounded-lg border bg-card pl-8 pr-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/40"
+            className="h-8 w-44 rounded-lg sm:w-60 border bg-card pl-8 pr-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/40"
           />
           {open && results.length > 0 && (
             <ul className="absolute left-0 top-9 z-10 w-72 overflow-hidden rounded-lg border bg-popover py-1 shadow-md" role="listbox">

@@ -66,6 +66,12 @@ export function computeEta(i: EtaInput): Eta {
   const stale = age > STALE_AFTER_S;
   const offline = age > config.RIDER_OFFLINE_AFTER_SECONDS;
   const pickedUp = i.status === 'PICKED_UP';
+  if (offline) {
+    // No ping for longer than the offline threshold: any number would be invented.
+    return make(pickedUp ? 'TO_CUSTOMER' : 'TO_RESTAURANT', null, null, 'none',
+      `Rider's location has not updated for ${humanAge(age)} (offline after ${config.RIDER_OFFLINE_AFTER_SECONDS} s), so no reliable ETA can be given.`,
+      { location_age_s: Math.round(age), stale_location: true });
+  }
   const me: Job = { order_id: i.order_id, pickup: i.pickup, dropoff: i.dropoff, picked: pickedUp };
   const jobs = [me, ...(i.co_jobs ?? [])];
   const plan = planRoute({ lat: i.rider.lat, lng: i.rider.lng }, jobs, config.PICKUP_OVERHEAD_MIN);
@@ -74,12 +80,18 @@ export function computeEta(i: EtaInput): Eta {
   const remaining = myDrop?.at_m ?? haversine(i.rider, i.dropoff);
   // A stale fix means the rider has probably moved on; pad rather than pretend precision.
   if (stale) minutes += Math.min(age / 60, 5) * 0.5;
-  const confidence: Eta['confidence'] = offline ? 'low' : stale ? 'medium' : 'high';
+  const confidence: Eta['confidence'] = stale ? 'medium' : 'high';
   const batched = jobs.length > 1;
   const note = `${pickedUp ? 'Rider heading to you' : 'Rider heading to the restaurant'}${batched ? ` (route shared with ${jobs.length - 1} other order${jobs.length > 2 ? 's' : ''})` : ''}; ${(remaining / 1000).toFixed(1)} km remaining at ~${config.AVG_SPEED_KMPH} km/h${stale ? `; last location ${Math.round(age)} s old` : ''}.`;
   return make(pickedUp ? 'TO_CUSTOMER' : 'TO_RESTAURANT', minutes, remaining, confidence, note, {
     location_age_s: Math.round(age), stale_location: stale, batched,
   });
+}
+
+export function humanAge(s: number) {
+  if (s < 90) return `${Math.round(s)} s`;
+  if (s < 5400) return `${Math.round(s / 60)} min`;
+  return `${(s / 3600).toFixed(1)} h`;
 }
 
 /**
