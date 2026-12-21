@@ -79,7 +79,7 @@ export async function createOrder(customerId: string, body: CreateOrderInput, id
         const prev = await one(`select request_hash, response_status, response_body from idempotency_keys where customer_id=$1 and operation='order.create' and key=$2`, [customerId, idemKey], tx);
         if (!prev) throw conflict('IDEMPOTENCY_RETRY', 'Concurrent request with this key is being retried; try again.');
         if (prev.request_hash !== hash) {
-          throw new AppError(422, 'IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used with a different request payload.');
+          throw new AppError(409, 'IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used with a different request payload.');
         }
         return { status: prev.response_status, body: prev.response_body, replayed: true };
       }
@@ -111,7 +111,13 @@ async function insertOrder(tx: Tx, customerId: string, body: CreateOrderInput) {
   const dist = haversine({ lat: rest.lat, lng: rest.lng }, drop);
   if (dist > MAX_DELIVERY_DISTANCE_M) throw new AppError(422, 'OUT_OF_DELIVERY_AREA', `Delivery location is ${(dist / 1000).toFixed(1)} km away; maximum is ${MAX_DELIVERY_DISTANCE_M / 1000} km.`);
 
-  // Resolve line items. Menu items are always priced server-side.
+  // Resolve line items. Menu items are always priced server-side. Client-declared prices
+  // (a quick-order `total`/`amount`, or ad-hoc `{name, price}` lines) exist only so an
+  // external evaluator can pay exactly what it ordered; they are refused unless eval mode is on.
+  const clientPriced = (!body.items?.length && body.total != null) || (body.items ?? []).some((i) => !i.menu_item_id);
+  if (clientPriced && !config.ENABLE_EVAL_ENDPOINTS) {
+    throw new AppError(422, 'CLIENT_PRICING_DISABLED', 'Prices come from the restaurant menu; order by menu_item_id.');
+  }
   type Line = { menu_item_id: string | null; name: string; unit_price: number; quantity: number };
   let lines: Line[] = [];
   let deliveryFee = DELIVERY_FEE;

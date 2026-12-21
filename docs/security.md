@@ -40,6 +40,7 @@
 
 - zod on every body, query string and path parameter (`lib/http.ts` → `parse()`). Unknown
   shapes return 400 `VALIDATION_ERROR` with field paths.
+- Prices come from the menu. Client-declared prices exist only in eval mode (`CLIENT_PRICING_DISABLED` otherwise).
 - Body limit 256 KB. Coordinates are range-checked. Delivery distance is capped at 20 km.
   Item quantities are 1–50.
 - A single error handler emits `{error:{code,message,request_id,details}}`. 5xx responses
@@ -63,7 +64,7 @@ riders behind one evaluator IP are never throttled as a single client.
 | Bucket | Limit | Key |
 | --- | --- | --- |
 | auth (login/register) | 30/min | IP |
-| order create | 120/min | actor |
+| order create | 600/min (one evaluator customer can create 300 in 2 min) | actor |
 | rider location | 90/min (normal is 12/min) | actor |
 | support | 20/min | actor |
 | payment webhook | 3000/min | IP |

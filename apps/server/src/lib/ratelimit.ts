@@ -11,7 +11,7 @@ import { rateLimited } from './metrics';
  */
 export const LIMITS = {
   auth: { limit: 30, windowSec: 60, by: 'ip' },
-  orderCreate: { limit: 120, windowSec: 60, by: 'actor' },
+  orderCreate: { limit: 600, windowSec: 60, by: 'actor' },    // an evaluator may drive 300 orders/2 min from ONE customer
   location: { limit: 90, windowSec: 60, by: 'actor' },        // 12/min expected at 5s pings
   support: { limit: 20, windowSec: 60, by: 'actor' },
   webhook: { limit: 3000, windowSec: 60, by: 'ip' },

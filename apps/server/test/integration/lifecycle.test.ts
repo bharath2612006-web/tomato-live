@@ -1,3 +1,4 @@
+import { config } from '../../src/config';
 import { afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../../src/db/pool';
@@ -37,6 +38,36 @@ describe('evaluation contract', () => {
     expect(o2.total).toBe(45600);
     const o3 = await placeOrder(a.customers[0]!.token, a.restaurants[0]!.id, { dropoff: { latitude: o1.dropoff.lat + 0.001, longitude: o1.dropoff.lng } });
     expect(o3.dropoff.lat).toBeCloseTo(o1.dropoff.lat + 0.001, 5);
+  });
+
+  it('refuses client-declared prices when eval mode is off; menu prices always work', async () => {
+    const a = await actors({ near: uniqueCenter() });
+    const [c] = a.customers, [r] = a.restaurants;
+    const saved = config.ENABLE_EVAL_ENDPOINTS;
+    (config as { ENABLE_EVAL_ENDPOINTS: boolean }).ENABLE_EVAL_ENDPOINTS = false;
+    try {
+      const k = () => ({ 'idempotency-key': randomUUID() });
+      const quick = await api('POST', '/api/orders', { token: c!.token, body: { restaurant_id: r!.id, total: 100 }, headers: k() });
+      expect(quick.status).toBe(422);
+      expect(quick.body.error.code).toBe('CLIENT_PRICING_DISABLED');
+      const adhoc = await api('POST', '/api/orders', { token: c!.token, body: { restaurant_id: r!.id, items: [{ name: 'x', price: 1, quantity: 1 }] }, headers: k() });
+      expect(adhoc.body.error.code).toBe('CLIENT_PRICING_DISABLED');
+      expect((await api('POST', '/api/orders', { token: c!.token, body: { restaurant_id: r!.id }, headers: k() })).status).toBe(201);
+    } finally {
+      (config as { ENABLE_EVAL_ENDPOINTS: boolean }).ENABLE_EVAL_ENDPOINTS = saved;
+    }
+  });
+
+  it('reusing an Idempotency-Key with a different payload is a 409 conflict', async () => {
+    const a = await actors({ near: uniqueCenter() });
+    const key = randomUUID();
+    const first = await api('POST', '/api/orders', { token: a.customers[0]!.token, body: { restaurant_id: a.restaurants[0]!.id }, headers: { 'idempotency-key': key } });
+    expect(first.status).toBe(201);
+    const again = await api('POST', '/api/orders', { token: a.customers[0]!.token, body: { restaurant_id: a.restaurants[0]!.id }, headers: { 'idempotency-key': key } });
+    expect(again.body.id).toBe(first.body.id);
+    const other = await api('POST', '/api/orders', { token: a.customers[0]!.token, body: { restaurant_id: a.restaurants[0]!.id, notes: 'changed' }, headers: { 'idempotency-key': key } });
+    expect(other.status).toBe(409);
+    expect(other.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 });
 

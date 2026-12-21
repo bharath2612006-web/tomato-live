@@ -24,8 +24,8 @@ Stack traces and SQL never leak; 5xx responses return `INTERNAL_ERROR`.
 | 401 | `UNAUTHORIZED` (missing token), `INVALID_TOKEN`, `TOKEN_EXPIRED`, `INVALID_SIGNATURE`, `STALE_TIMESTAMP` |
 | 403 | `FORBIDDEN`, `NOT_ASSIGNED_RIDER` |
 | 404 | `ORDER_NOT_FOUND` (also returned for other people's orders, to avoid leaking existence), `OFFER_NOT_FOUND` |
-| 409 | `INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `PAYMENT_ALREADY_PROCESSED` |
-| 422 | `IDEMPOTENCY_KEY_REUSED`, `AMOUNT_MISMATCH`, `ORDER_NOT_FOUND` (webhook) |
+| 409 | `IDEMPOTENCY_KEY_REUSED`, `INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `PAYMENT_ALREADY_PROCESSED` |
+| 422 | `CLIENT_PRICING_DISABLED`, `AMOUNT_MISMATCH`, `ORDER_NOT_FOUND` (webhook) |
 | 429 | `RATE_LIMITED` (+ `Retry-After` header and `details.retry_after_seconds`) |
 
 ## Evaluator hooks (exact)
@@ -46,7 +46,7 @@ Returns the following, with an extra `location` per actor for convenience:
 
 Actors are scattered within a few km of `near`. Riders start ONLINE with a fresh location,
 so they're dispatchable immediately. Each restaurant gets a small menu. Each customer gets
-a saved address and location. All are tagged `eval:<batch>`, which isolates them from demo
+a saved address and location. All are tagged `eval` (users.tag), which isolates them from demo
 and simulation data.
 
 ### `GET /api/riders/:id/offers`  (that rider, or admin)
@@ -98,13 +98,17 @@ Full body, all fields optional except `restaurant_id`:
   "delivery_address": "Flat 402 …", "notes": "no onions" }
 ```
 
+Pricing: menu items are always priced server-side. Client-declared prices (`total`/`amount`
+with no items, or ad-hoc `{name, price}` lines) are accepted **only when `ENABLE_EVAL_ENDPOINTS=true`**,
+so an external evaluator can pay exactly what it ordered. Otherwise they get `422 CLIENT_PRICING_DISABLED`.
+
 Defaults: if `items` is omitted, the restaurant's first menu item is used once. If
 `delivery_location` is omitted, the customer's saved location is used. Delivery fee is ₹30
 (3000 paise), and the maximum delivery distance is 20 km.
 
 Response `201`: an order JSON (see below). Repeating with the same key and same payload
 returns the same order (201, header `idempotent-replayed: true`). Same key with a different
-payload returns `422 IDEMPOTENCY_KEY_REUSED`. Keys are scoped to (customer, operation) and
+payload returns `409 IDEMPOTENCY_KEY_REUSED`. Keys are scoped to (customer, operation) and
 kept for 24 h.
 
 ### Order JSON (`GET /api/orders/:id`, and every order-returning route)
