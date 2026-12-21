@@ -27,6 +27,25 @@ Production Docker images on an M1 MacBook Air (`pnpm simulate:eval`):
 | READY → first offer, when a rider has free capacity | p50 0.02 s, p99 0.08 s, max 0.19 s |
 | Server invariant checks (10 SQL queries) | all zero |
 
+## Screenshots
+
+Captured from the running app with real data, no mocks, by
+[`apps/web/e2e/capture-screenshots.mjs`](apps/web/e2e/capture-screenshots.mjs). A demo customer
+orders and pays through the signed mock webhook, the kitchen accepts it and marks it ready,
+the dispatch worker offers it to the nearest rider, and a live simulation fills the ops views.
+
+| Operations command center | Simulation lab |
+| --- | --- |
+| ![Command center: live map of riders, restaurants, batched routes and H3 demand zones, KPIs and event feed](docs/screenshots/ops-command-center.png) | ![Simulation lab: live counters, assignment chart, correctness checks and latency percentiles](docs/screenshots/simulation-lab.png) |
+| **Customer live tracking** | **System health** |
+| ![Customer tracking: live rider on the map, ETA, status timeline and order summary](docs/screenshots/customer-tracking.png) | ![System health: components, BullMQ queues, worker heartbeat, webhook rejections and SQL invariants](docs/screenshots/system-health.png) |
+| **Kitchen board** | |
+| ![Kitchen kanban: new, preparing, waiting for rider, rider on the way, picked up](docs/screenshots/kitchen.png) | |
+
+| Rider: incoming offer (30 s, server deadline) | Rider: route and stops | Customer tracking (mobile) |
+| --- | --- | --- |
+| ![Rider offer with countdown](docs/screenshots/rider-offer.png) | ![Rider route with pickup and drop sequence](docs/screenshots/rider-route.png) | ![Mobile tracking](docs/screenshots/customer-tracking-mobile.png) |
+
 ## Architecture
 
 ```mermaid

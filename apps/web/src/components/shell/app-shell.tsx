@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { BookOpen, Menu, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Logo, LogoMark } from "@/components/brand/logo";
@@ -150,7 +150,9 @@ export function EnvBadge() {
 
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
-  const dark = resolvedTheme === "dark";
+  // The theme is only known on the client; render the server's (light) state until mounted so hydration matches.
+  const mounted = useSyncExternalStore(() => () => {}, () => true, () => false);
+  const dark = mounted && resolvedTheme === "dark";
   return (
     <Button variant="ghost" size="icon" aria-label={dark ? "Switch to light mode" : "Switch to dark mode"} onClick={() => setTheme(dark ? "light" : "dark")}>
       {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
