@@ -24,6 +24,7 @@ export async function buildApp() {
   const app = Fastify({
     loggerInstance: logger,
     disableRequestLogging: true,
+    forceCloseConnections: true,
     trustProxy: true,
     bodyLimit: 256 * 1024,
     genReqId: (req) => (req.headers['x-request-id'] as string)?.slice(0, 64) || randomUUID(),

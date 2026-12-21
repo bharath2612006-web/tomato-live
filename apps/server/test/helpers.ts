@@ -1,10 +1,10 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+
 import { buildApp } from '../src/api/app';
 import { pool } from '../src/db/pool';
 import { dispatchOrder } from '../src/modules/dispatch/engine';
 
-let app: FastifyInstance | undefined;
+let app: Awaited<ReturnType<typeof buildApp>> | undefined;
 export async function getApp() {
   if (!app) { app = await buildApp(); await app.ready(); }
   return app;
