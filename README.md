@@ -1,0 +1,221 @@
+# Tomato Live
+
+**Order dispatch and live tracking backend for food delivery**, with a full operations,
+customer, kitchen and rider frontend to demonstrate it.
+
+When food is READY, the nearest free rider gets a 30-second offer within a fraction of a
+second. No order ever goes to two riders, and no rider ever carries more than their
+capacity, because the **database refuses it**. Customers watch their rider move live with an
+ETA that won't invent numbers.
+
+> Local project, not yet deployed. Every number in this README was measured. See
+> [`docs/performance-results.md`](docs/performance-results.md).
+
+## Results (evaluator scenario: 100 riders, 300 orders in 120 s)
+
+Production Docker images on an M1 MacBook Air (`pnpm simulate:eval`):
+
+| | |
+| --- | --- |
+| Orders created / paid / assigned | 300 / 300 / 300 |
+| **Double assignments** | **0** |
+| **Capacity violations** | **0** (max held by one rider: 2 of 2) |
+| Accepts after the 30 s deadline | 23/23 rejected |
+| Duplicate parallel accepts | 600 sent, 0 extra assignments |
+| HTTP requests / errors / 429s | 32,478 / 0 / 0 |
+| API latency p50 / p95 / p99 | 6.6 / 25 / 73 ms |
+| READY → first offer, when a rider has free capacity | p50 0.02 s, p99 0.08 s, max 0.19 s |
+| Server invariant checks (10 SQL queries) | all zero |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    C[Customer]:::c
+    K[Kitchen]:::c
+    R[Rider / evaluator]:::c
+    O[Ops + sim lab]:::c
+    P[Payment provider]:::c
+  end
+  subgraph API["API (Fastify)"]
+    H[Routes: JWT · zod · rate limit]
+    S[SSE gateway]
+    W[Webhook: raw-body HMAC]
+  end
+  subgraph Worker["Worker"]
+    RL[Outbox relay]
+    DQ[Dispatch]
+    EX[Offer expiry]
+    SW[1 s sweeper]
+  end
+  PG[(PostgreSQL + PostGIS<br/>source of truth)]
+  RD[(Redis<br/>BullMQ · pub/sub · streams)]
+  C & K & R & O --> H
+  P --> W
+  H -->|state + outbox, one tx| PG
+  W -->|payment + outbox, one tx| PG
+  PG -->|LISTEN + poll| RL --> RD
+  RD --> DQ & EX
+  DQ -->|row locks + guarded reservation| PG
+  SW --> PG
+  RD --> S --> C & K & R & O
+classDef c fill:#fff,stroke:#d7322d
+```
+
+**One codebase, three processes:** API, worker, and sim runner. The HTTP request never
+dispatches. Marking an order READY writes the status and an outbox event in one
+transaction, and the worker takes it from there. More in [`docs/architecture.md`](docs/architecture.md).
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| API | Node 22, TypeScript (strict), Fastify 5, zod | Fast, raw-body access for HMAC, one validation style |
+| Data | PostgreSQL 17 + PostGIS | Transactions, constraints and KNN spatial queries in one place |
+| Async | Redis 7 + BullMQ | Delayed jobs (offer expiry), retries with backoff, failed-job visibility |
+| Realtime | Server-Sent Events + Redis pub/sub + Streams | One-way tracking, works through proxies, `Last-Event-ID` replay |
+| AI | OpenAI-compatible tool calling, plus a deterministic fallback | Grounded answers only, from ownership-checked tools |
+| Web | Next.js 16, React 19, Tailwind 4, Watermelon UI / shadcn (Base UI), MapLibre, TanStack Query, Recharts | Real-time ops UI |
+| Tests | Vitest (unit, integration, concurrency on real PG/Redis), Playwright e2e, simulator | |
+
+## How the hard parts work
+
+**No double assignment.** Offers are sequential, and a partial unique index allows only
+one PENDING offer per order. A second partial unique index allows only one ACTIVE
+assignment per order. Every path locks the **order row first**. See [`docs/concurrency.md`](docs/concurrency.md).
+
+**Never over capacity.** Creating an offer reserves a slot:
+`UPDATE riders SET load = load + 1 WHERE load < capacity AND online AND fresh`. Acceptance
+converts the reservation, and expiry, rejection, cancellation or delivery releases it exactly
+once (guarded `RETURNING`). `CHECK (load BETWEEN 0 AND capacity)` is the backstop.
+
+**Late accepts.** The accept transaction locks the order and the offer, then compares
+`expires_at` with `clock_timestamp()`, so time spent waiting for the lock counts. A late
+accept gets `409 OFFER_EXPIRED` even if the expiry job never ran, and the offer moves to the
+next nearest rider.
+
+**Location writes.** One upsert per ping into a single-row-per-rider table with a GiST
+index. Out-of-order fixes refresh liveness without moving the rider. "Offline after 60 s"
+is a predicate in the query, not a cleanup job. At 100k riders, the KNN query takes about
+10–17 ms ([details](docs/performance-results.md#nearest-rider-query-at-100000-riders)).
+The path to larger scale is in [`docs/scalability.md`](docs/scalability.md).
+
+**Payments.** HMAC-SHA256 over the exact raw bytes, constant-time compare, ±5 min
+timestamp window. The event id is claimed in the same transaction as the side effects, so
+a replay gets 409 with no effect, and an amount mismatch doesn't burn the event id.
+
+**Tracking and ETA.** Events: `snapshot`, `order_status`, `rider_assigned`, `rider_location`,
+`eta_updated`, `order_delivered`, `heartbeat`. The ETA is stage-aware (prep, finding a rider,
+to the restaurant, to the customer, batched stops), smoothed, and returns **no number** when
+it would be a guess (before kitchen acceptance, or when the rider has been silent for more
+than 60 s).
+
+**AI support.** The model only sees results from 10 read-only tools, each of which enforces
+ownership with the server-side identity. Answers are validated against the tool facts.
+Failures fall back to a deterministic composer over the same tools, clearly labelled.
+
+**Bonus features.**
+- **Batching:** two orders on one route, checked for pickup gap, detour and added delay.
+- **Surge-aware radius:** per H3 zone, explained on every offer.
+- **Redis rate limiting:** per actor, so 100 riders behind one IP are never throttled.
+
+See [`docs/dispatch-algorithm.md`](docs/dispatch-algorithm.md).
+
+## Run it
+
+Prerequisites: Node 22+, pnpm (the version pinned in `packageManager`, via `corepack enable`), and Docker.
+
+```bash
+pnpm install
+pnpm setup            # PostgreSQL+PostGIS and Redis in Docker, migrations, demo data
+pnpm dev              # API http://localhost:4100 · web http://localhost:3200
+```
+
+Or run everything in containers (production images):
+
+```bash
+docker compose --profile app up --build
+```
+
+| | |
+| --- | --- |
+| Web | http://localhost:3200 |
+| API | http://localhost:4100 |
+| Swagger | http://localhost:4100/docs |
+| Health | http://localhost:4100/health · `/health/ready` · `/metrics` |
+
+**Demo accounts** (local only, password `Tomato@123`):
+
+| Role | Account | Page |
+| --- | --- | --- |
+| Admin | `admin@demo.tomato.live` | `/ops` |
+| Restaurant | `biryani@demo.tomato.live` | `/restaurant` |
+| Rider | `ravi@demo.tomato.live` | `/rider` |
+| Customer | `asha@demo.tomato.live` | `/customer` |
+
+The full walkthrough is in [`docs/demo-guide.md`](docs/demo-guide.md).
+
+## Evaluator hooks
+
+Enabled with `ENABLE_EVAL_ENDPOINTS=true`; the webhook secret is `WEBHOOK_SECRET=whsec_aiopen_r2_test`.
+
+```bash
+curl -s -X POST localhost:4100/api/eval/actors -H 'content-type: application/json' \
+  -d '{"riders":100,"restaurants":10,"customers":200,"near":{"lat":12.9716,"lng":77.5946},"rider_capacity":2}'
+```
+
+Sign a payment webhook:
+
+```bash
+BODY='{"id":"evt_1","type":"payment.succeeded","data":{"order_id":"<id>","amount":<total>}}'
+T=$(date +%s); SIG=$(printf '%s' "$T.$BODY" | openssl dgst -sha256 -hmac whsec_aiopen_r2_test | sed 's/^.* //')
+curl -X POST localhost:4100/api/payments/webhook -H "X-Signature: t=$T,v1=$SIG" -H 'content-type: application/json' --data-raw "$BODY"
+```
+
+Subscribe to tracking:
+
+```bash
+curl -N localhost:4100/api/orders/<id>/track -H "Authorization: Bearer <customer token>"
+```
+
+Every endpoint, payload, error code and assumption, plus a copy-paste lifecycle script, is in
+[`docs/api-contract.md`](docs/api-contract.md).
+
+## Tests
+
+```bash
+pnpm test:unit            # state machine, signatures, ETA, batching, surge, delay classification, grounding
+pnpm test:integration     # real PostgreSQL + Redis through HTTP: auth, lifecycle, payments, SSE, support, rate limits
+pnpm test:concurrency     # 14 race scenarios (idempotency x100, duplicate dispatch, accept vs expiry/cancel, ...)
+pnpm test:e2e             # Playwright: customer -> kitchen -> rider -> delivered, in a real browser
+pnpm simulate:eval        # 100 riders / 300 orders / 120 s with correctness checks
+node scripts/blackbox-probe.mjs   # contract tolerance probe written only from the brief
+```
+
+CI (`.github/workflows/ci.yml`) runs typecheck, unit, integration and concurrency tests
+against PostGIS and Redis service containers, then the production and Docker builds.
+
+## Documentation
+
+| | |
+| --- | --- |
+| [architecture](docs/architecture.md) | Processes, event flow, sequence diagrams, delivery guarantees |
+| [concurrency](docs/concurrency.md) | Invariants, lock order, the acceptance transaction, every race |
+| [dispatch-algorithm](docs/dispatch-algorithm.md) | Nearest-rider selection, expiry, surge, batching |
+| [database-design](docs/database-design.md) | ER diagram, constraints, indexes, state machine |
+| [api-contract](docs/api-contract.md) | Every endpoint, error codes, assumptions, curl |
+| [performance-results](docs/performance-results.md) | Measured numbers, query plans, how to reproduce |
+| [scalability](docs/scalability.md) | 10k / 100k riders, 500k orders/day |
+| [security](docs/security.md) | Auth, webhook, rate limits, eval-hook implications |
+| [deployment](docs/deployment.md) | Production requirements and environment |
+| [interview-preparation](docs/interview-preparation.md) | Walkthrough and Q&A |
+
+## Known limitations
+
+- ETAs use haversine × 1.35 at a configured speed, not a routing engine. Routes on the map
+  are labelled as estimated.
+- The real LLM path has been tested only against a mock OpenAI-compatible server. Without
+  `LLM_API_KEY`, support runs in a clearly labelled deterministic mode.
+- There are no refresh tokens; sessions expire after 12 h.
+- Load tests ran on one laptop. No multi-instance deployment has been measured.
+- With `ENABLE_EVAL_ENDPOINTS=true` and the public webhook secret, anyone who can reach the
+  API can create test actors and pay orders. Use isolated data ([`docs/security.md`](docs/security.md)).

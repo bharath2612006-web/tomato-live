@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 
 import { buildApp } from '../src/api/app';
 import { pool } from '../src/db/pool';
+import { redis } from '../src/lib/redis';
 import { dispatchOrder } from '../src/modules/dispatch/engine';
 
 let app: Awaited<ReturnType<typeof buildApp>> | undefined;
@@ -93,8 +94,15 @@ export async function onlyTheseRidersOnline(ids: string[]) {
 }
 
 /** Each test gets its own neighbourhood (~25 km apart) so riders from other tests are never candidates. */
+// Every test gets its own area so riders from other tests are never dispatch candidates.
+// Test files run in separate processes, so each process claims a block of 100 grid cells from
+// a shared Redis counter (a per-process offset alone could put two files within the 5-9 km
+// dispatch radius). Cells are 0.25 deg lat x 0.3 deg lng (~28 x 33 km); the grid wraps after
+// 12,000 cells, long after any rider in it has gone stale (60 s).
+const centerBlock = Number(await redis.incr('test:center-block'));
 let centerSeq = 0;
 export function uniqueCenter() {
-  centerSeq++;
-  return { lat: 8 + (centerSeq % 40) * 0.25, lng: 70 + Math.floor(centerSeq / 40) * 0.3 + (process.pid % 7) * 0.01 };
+  if (centerSeq >= 100) throw new Error('uniqueCenter: block exhausted; raise the block size');
+  const cell = (centerBlock * 100 + centerSeq++) % 12_000;
+  return { lat: 8 + (cell % 40) * 0.25, lng: 70 + Math.floor(cell / 40) * 0.3 };
 }
