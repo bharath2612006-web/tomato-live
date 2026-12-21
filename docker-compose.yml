@@ -1,0 +1,68 @@
+name: tomato-live
+services:
+  postgres:
+    image: imresamu/postgis:17-3.5-alpine   # multi-arch PostGIS (official image has no arm64 build)
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato
+      POSTGRES_DB: tomato
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    ports: ["55432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["56379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    profiles: [app]
+    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    command: ["node", "dist/migrate.js", "--seed"]
+    env_file: [.env.docker]
+    depends_on:
+      postgres: { condition: service_healthy }
+  api:
+    profiles: [app]
+    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    command: ["node", "dist/api.js"]
+    env_file: [.env.docker]
+    ports: ["4100:4100"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+  worker:
+    profiles: [app]
+    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    command: ["node", "dist/worker.js"]
+    env_file: [.env.docker]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+  simrunner:
+    profiles: [app]
+    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    command: ["node", "dist/simrunner.js"]
+    env_file: [.env.docker]
+    environment: { API_URL: "http://api:4100" }
+    depends_on: [api]
+  web:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: infrastructure/docker/web.Dockerfile
+      args: { NEXT_PUBLIC_API_URL: "http://localhost:4100" }
+    ports: ["3100:3000"]
+    depends_on: [api]
+volumes:
+  pgdata:
+  redisdata:

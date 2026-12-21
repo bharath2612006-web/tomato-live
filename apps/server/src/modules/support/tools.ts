@@ -1,0 +1,114 @@
+import { pool, one } from '../../db/pool';
+import { config } from '../../config';
+import { haversine } from '../../lib/geo';
+import type { Actor } from '../auth/auth';
+import { CANCELLABLE_FROM } from '../orders/state-machine';
+import { trackingSnapshot } from '../tracking/routes';
+import { classifyOrder } from './data';
+
+/**
+ * Read-only support tools. Identity comes from the authenticated actor, never
+ * from the model: every tool resolves the order through ownedOrder(), so a
+ * prompt asking about someone else's order gets "not found".
+ */
+export type ToolCtx = { actor: Actor; defaultOrderId: string | null };
+
+async function ownedOrder(ctx: ToolCtx, orderId?: string) {
+  const id = orderId || ctx.defaultOrderId;
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const o = await one(`select id, customer_id from orders where id=$1`, [id]);
+  if (!o) return null;
+  if (ctx.actor.role !== 'ADMIN' && o.customer_id !== ctx.actor.id) return null;
+  return o.id as string;
+}
+
+const NOT_FOUND = { error: 'ORDER_NOT_FOUND', message: 'No order with that id belongs to this customer.' };
+
+export const TOOL_DEFS = [
+  ['list_my_orders', 'List the customer\'s most recent orders (id, status, restaurant, created_at).', {}],
+  ['get_order_details', 'Order summary: status, payment status, total (paise), restaurant, items, rider name.', { order_id: 'string' }],
+  ['get_order_status', 'Current order status and the time of each status change.', { order_id: 'string' }],
+  ['get_payment_status', 'Whether payment has succeeded, and when.', { order_id: 'string' }],
+  ['get_rider_location', 'Assigned rider location, freshness and distance to the customer. Null when no rider is assigned or the order is finished.', { order_id: 'string' }],
+  ['get_dispatch_history', 'Rider-assignment attempts: offers sent, expired, rejected, and attempts with no rider available.', { order_id: 'string' }],
+  ['get_delivery_eta', 'Current delivery ETA computed from real locations, with confidence. May be null when there is not enough data.', { order_id: 'string' }],
+  ['get_delay_reason', 'Delay classification from real timestamps and dispatch events, with evidence.', { order_id: 'string' }],
+  ['get_order_timeline', 'Chronological status history.', { order_id: 'string' }],
+  ['get_cancellation_eligibility', 'Whether the customer can cancel this order now, and why.', { order_id: 'string' }],
+] as const;
+
+export type ToolName = (typeof TOOL_DEFS)[number][0];
+
+export const openAiTools = TOOL_DEFS.map(([name, description, params]) => ({
+  type: 'function' as const,
+  function: {
+    name, description,
+    parameters: { type: 'object', properties: Object.fromEntries(Object.keys(params).map((k) => [k, { type: 'string', description: 'Order UUID; omit to use the order being discussed.' }])), additionalProperties: false },
+  },
+}));
+
+export async function runTool(ctx: ToolCtx, name: string, args: Record<string, unknown>): Promise<unknown> {
+  if (name === 'list_my_orders') {
+    const r = await pool.query(
+      `select o.id, o.status, o.payment_status, rs.name restaurant, o.created_at from orders o join restaurants rs on rs.id=o.restaurant_id
+        where ${ctx.actor.role === 'ADMIN' ? 'true' : 'o.customer_id=$1'} order by o.created_at desc limit 5`,
+      ctx.actor.role === 'ADMIN' ? [] : [ctx.actor.id]);
+    return { orders: r.rows };
+  }
+  const id = await ownedOrder(ctx, typeof args.order_id === 'string' ? args.order_id : undefined);
+  if (!id) return NOT_FOUND;
+
+  switch (name as ToolName) {
+    case 'get_order_details': {
+      const s = await trackingSnapshot(id);
+      const o = s.order;
+      return { order_id: o.id, status: o.status, payment_status: o.payment_status, total_paise: o.total, restaurant: o.restaurant.name, items: o.items?.map((i) => `${i.quantity} x ${i.name}`), rider_name: o.rider?.name ?? null, created_at: o.created_at };
+    }
+    case 'get_order_status': {
+      const o = await one(`select status, created_at, paid_at, accepted_at, ready_at, assigned_at, picked_up_at, delivered_at, cancelled_at, cancel_reason from orders where id=$1`, [id]);
+      return { order_id: id, ...o };
+    }
+    case 'get_payment_status': {
+      const o = await one(`select payment_status, paid_at, total from orders where id=$1`, [id]);
+      return { order_id: id, payment_status: o.payment_status, succeeded: o.payment_status === 'PAID', paid_at: o.paid_at, amount_paise: o.total };
+    }
+    case 'get_rider_location': {
+      const s = await trackingSnapshot(id);
+      if (!s.rider_location) return { order_id: id, rider_assigned: !!s.order.rider_id, location: null, reason: s.order.rider_id ? 'Order is finished or location unavailable.' : 'No rider assigned yet.' };
+      const l = s.rider_location;
+      const target = s.order.status === 'PICKED_UP' ? s.order.dropoff : s.order.pickup;
+      return {
+        order_id: id, rider_assigned: true, rider_name: l.name, heading_to: s.order.status === 'PICKED_UP' ? 'customer' : 'restaurant',
+        location: { lat: l.lat, lng: l.lng }, last_seen: l.last_seen, location_age_s: Math.round((Date.now() - new Date(l.last_seen).getTime()) / 1000),
+        online: l.online, distance_to_next_stop_m: Math.round(haversine(l, target)), distance_to_customer_m: Math.round(haversine(l, s.order.dropoff)),
+      };
+    }
+    case 'get_dispatch_history': {
+      const r = await one(`select
+          count(*) filter (where status='EXPIRED') expired, count(*) filter (where status='REJECTED') rejected,
+          count(*) filter (where status='PENDING') pending, count(*) filter (where status='ACCEPTED') accepted, count(*) total
+        from dispatch_offers where order_id=$1`, [id]);
+      const nr = await one(`select count(*) n from dispatch_events where order_id=$1 and type='no_rider'`, [id]);
+      return { order_id: id, offers: r, no_rider_attempts: nr.n };
+    }
+    case 'get_delivery_eta': {
+      const s = await trackingSnapshot(id);
+      return { ...s.eta, status: s.order.status };
+    }
+    case 'get_delay_reason':
+      return classifyOrder(id);
+    case 'get_order_timeline': {
+      const r = await pool.query(`select from_status, to_status, actor_role, created_at from order_status_history where order_id=$1 order by id`, [id]);
+      return { order_id: id, history: r.rows };
+    }
+    case 'get_cancellation_eligibility': {
+      const o = await one(`select status from orders where id=$1`, [id]);
+      const allowed = CANCELLABLE_FROM.CUSTOMER.has(o.status);
+      return { order_id: id, status: o.status, can_cancel: allowed, reason: allowed ? 'Orders can be cancelled until the restaurant marks them ready.' : `Orders in status ${o.status} can no longer be cancelled by the customer.` };
+    }
+    default:
+      return { error: 'UNKNOWN_TOOL' };
+  }
+}
+
+export const offlineSeconds = () => config.RIDER_OFFLINE_AFTER_SECONDS;

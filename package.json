@@ -1,0 +1,27 @@
+{
+  "name": "tomato-live",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Tomato Live: order dispatch and live tracking backend",
+  "packageManager": "pnpm@12.30.1",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "infra:up": "docker compose up -d postgres redis",
+    "infra:down": "docker compose down",
+    "setup": "pnpm infra:up && pnpm --filter @tomato/server db:wait && pnpm --filter @tomato/server db:migrate && pnpm --filter @tomato/server db:seed",
+    "dev": "pnpm --parallel --filter @tomato/server --filter @tomato/web dev",
+    "dev:api": "pnpm --filter @tomato/server dev:api",
+    "dev:worker": "pnpm --filter @tomato/server dev:worker",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm --filter @tomato/server test",
+    "test:unit": "pnpm --filter @tomato/server test:unit",
+    "test:integration": "pnpm --filter @tomato/server test:integration",
+    "test:concurrency": "pnpm --filter @tomato/server test:concurrency",
+    "test:e2e": "pnpm --filter @tomato/web test:e2e",
+    "simulate": "pnpm --filter @tomato/server simulate",
+    "simulate:eval": "pnpm --filter @tomato/server simulate:eval",
+    "load:test": "pnpm --filter @tomato/server simulate:eval"
+  }
+}
