@@ -50,7 +50,7 @@ export async function opsRoutes(app: FastifyInstance) {
           count(*) filter (where r.status='ONLINE' and l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.load < r.capacity) available,
           count(*) filter (where l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.load > 0) busy,
           count(*) filter (where l.last_seen is null or l.last_seen <= clock_timestamp() - make_interval(secs => $1) or r.status='OFFLINE') offline,
-          count(*) total, coalesce(sum(r.load),0) used_slots, coalesce(sum(r.capacity) filter (where l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.status='ONLINE'),0) online_slots
+          count(*) total, coalesce(sum(r.load) filter (where l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.status='ONLINE'),0) used_slots, coalesce(sum(r.capacity) filter (where l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.status='ONLINE'),0) online_slots
         from riders r left join rider_locations l on l.rider_id=r.id`, [off]),
       one(`select count(*) filter (where status='PENDING') pending_offers,
                   count(*) filter (where status='EXPIRED' and responded_at > now() - interval '1 hour') expired_1h,

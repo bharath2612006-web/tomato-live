@@ -66,7 +66,7 @@ export default function Kitchen() {
     <div className="flex h-svh flex-col bg-background">
       <SimpleHeader title={<span>Kitchen <span className="font-normal text-muted-foreground">· {session!.user.name}</span></span>} status={<LiveDot status={status} />} />
       {active.error ? <ErrorState error={active.error} onRetry={() => active.refetch()} /> : (
-        <div className="grid min-h-0 flex-1 auto-cols-[minmax(260px,1fr)] grid-flow-col gap-px overflow-x-auto bg-border">
+        <div className="grid min-h-0 flex-1 grid-cols-[repeat(5,minmax(208px,1fr))_200px] gap-px overflow-x-auto bg-border">
           {cols.map((c) => (
             <section key={c.id} className="flex min-h-0 flex-col bg-background" aria-labelledby={`col-${c.id}`}>
               <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-card px-3">
@@ -117,8 +117,8 @@ export default function Kitchen() {
                         {(o.status === "PLACED" || o.status === "ACCEPTED") && (
                           <div className="mt-2.5 flex gap-1.5">
                             {o.status === "PLACED" ? (
-                              <Button size="sm" className="flex-1" disabled={!paid || busy === o.id + "ACCEPTED"} onClick={() => move(o, "ACCEPTED")} title={paid ? undefined : "Orders can only be accepted after payment is verified"}>
-                                {busy === o.id + "ACCEPTED" && <Loader2 className="size-3.5 animate-spin" />} Accept
+                              <Button size="sm" variant={paid ? "default" : "secondary"} className="flex-1" disabled={!paid || busy === o.id + "ACCEPTED"} onClick={() => move(o, "ACCEPTED")} title={paid ? undefined : "Orders can only be accepted after payment is verified"}>
+                                {busy === o.id + "ACCEPTED" && <Loader2 className="size-3.5 animate-spin" />} {paid ? "Accept" : "Waiting for payment"}
                               </Button>
                             ) : (
                               <Button size="sm" className="flex-1" disabled={busy === o.id + "READY"} onClick={() => move(o, "READY")}>

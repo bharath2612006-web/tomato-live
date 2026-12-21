@@ -65,7 +65,13 @@ export default function SimLab() {
     if (m.event === "run") setRun(m.data);
     if (m.event === "metrics") {
       setRun((r: any) => ({ ...(r ?? {}), metrics: m.data, status: m.data.phase === "completed" ? "completed" : r?.status === "paused" ? "paused" : "running" }));
-      setSeries((s) => [...s.slice(-600), { t: m.data.elapsed_s, created: m.data.orders_created, assigned: m.data.orders_assigned, delivered: m.data.orders_delivered, waiting: m.data.waiting_for_capacity }]);
+      setSeries((s) => {
+        const pt = { t: m.data.elapsed_s, created: m.data.orders_created, assigned: m.data.orders_assigned, delivered: m.data.orders_delivered, waiting: m.data.waiting_for_capacity };
+        // Joined mid-run: prepend the runner's sampled history so the chart covers the whole run.
+        const first = s[0]?.t ?? Infinity;
+        const older = ((m.data.history ?? []) as typeof s).filter((h) => h.t < first);
+        return [...older, ...s, pt].slice(-600);
+      });
     }
     if (m.event === "done") {
       setRun((r: any) => ({ ...(r ?? {}), status: m.data.status ?? "completed", metrics: m.data.metrics ?? r?.metrics }));
@@ -258,7 +264,7 @@ export default function SimLab() {
                 </div>
                 <div className="h-56 px-2 py-3">
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={series} margin={{ left: 0, right: 16, top: 4 }}>
+                    <LineChart data={series.length ? series : (run?.metrics?.history ?? [])} margin={{ left: 0, right: 16, top: 4 }}>
                       <CartesianGrid stroke="var(--border)" vertical={false} />
                       <XAxis dataKey="t" unit="s" tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} minTickGap={30} />
                       <YAxis tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} width={40} />
@@ -302,7 +308,7 @@ export default function SimLab() {
                     ["Location ping p95", `${mtr.latency.location_p95_ms ?? "—"} ms`],
                     ["Location pings (errors)", `${num(mtr.location_pings)} (${mtr.location_ping_errors})`],
                     ["Rider utilization", `${mtr.rider_utilization_pct}%`],
-                    ["HTTP requests / 5xx", `${num(mtr.http_requests)} / ${mtr.failed_requests}`],
+                    ["HTTP requests / 5xx + network errors", `${num(mtr.http_requests)} / ${mtr.failed_requests}`],
                     ["Rate limited (429)", mtr.rate_limited],
                   ].map(([k, v]) => (
                     <div key={k as string} className="bg-card px-4 py-2">

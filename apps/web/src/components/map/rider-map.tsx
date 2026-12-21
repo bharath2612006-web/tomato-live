@@ -9,7 +9,7 @@ import { riderEl } from "./markers";
 type P = { lat: number; lng: number };
 type Stop = { kind: "PICKUP" | "DROPOFF"; lat: number; lng: number; order_id: string };
 
-function Layer({ me, stops, offer }: { me: P | null; stops: Stop[]; offer: { pickup: P; dropoff: P } | null }) {
+function Layer({ me, stops, offer, online = true }: { me: P | null; stops: Stop[]; offer: { pickup: P; dropoff: P } | null; online?: boolean }) {
   const map = useMap()!;
   const interp = useRef(new Interpolator()).current;
   const marker = useRef<maplibregl.Marker | null>(null);
@@ -61,7 +61,7 @@ function Layer({ me, stops, offer }: { me: P | null; stops: Stop[]; offer: { pic
   useEffect(() => {
     if (!me) return;
     interp.set("me", me.lng, me.lat, 950);
-    if (!marker.current) marker.current = new maplibregl.Marker({ element: riderEl({ label: "You" }) }).setLngLat([me.lng, me.lat]).addTo(map);
+    if (!marker.current) marker.current = new maplibregl.Marker({ element: riderEl({ label: "You", stale: !online }) }).setLngLat([me.lng, me.lat]).addTo(map);
     if (!centered.current) {
       centered.current = true;
       map.jumpTo({ center: [me.lng, me.lat], zoom: 14 });
@@ -73,10 +73,18 @@ function Layer({ me, stops, offer }: { me: P | null; stops: Stop[]; offer: { pic
     if (pt.x < width * 0.2 || pt.x > width * 0.8 || pt.y < height * 0.2 || pt.y > height * 0.8) map.easeTo({ center: [me.lng, me.lat], duration: 800 });
   }, [me?.lat, me?.lng, map]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Grey while offline, green once online: rebuild the marker element when availability changes.
+  useEffect(() => {
+    if (!map || !marker.current) return;
+    const at = marker.current.getLngLat();
+    marker.current.remove();
+    marker.current = new maplibregl.Marker({ element: riderEl({ label: "You", stale: !online }) }).setLngLat(at).addTo(map);
+  }, [online, map]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return null;
 }
 
-export function RiderMap(props: { me: P | null; stops: Stop[]; offer: { pickup: P; dropoff: P } | null; className?: string }) {
+export function RiderMap(props: { me: P | null; stops: Stop[]; offer: { pickup: P; dropoff: P } | null; online?: boolean; className?: string }) {
   return (
     <MapCanvas className={props.className} zoom={14} center={props.me ?? undefined}>
       <Layer {...props} />

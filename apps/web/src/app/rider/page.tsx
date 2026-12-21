@@ -214,7 +214,7 @@ export default function RiderApp() {
       <SimpleHeader title={<span>Rider <span className="font-normal text-muted-foreground">· {session!.user.name}</span></span>} status={online ? <LiveDot status={status} /> : undefined} />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="relative h-[36svh] shrink-0 lg:h-auto lg:flex-1">
-          <RiderMap className="absolute inset-0" me={pos} stops={plan} offer={firstOffer ? { pickup: firstOffer.pickup, dropoff: firstOffer.dropoff } : null} />
+          <RiderMap className="absolute inset-0" me={pos} online={online} stops={plan} offer={firstOffer ? { pickup: firstOffer.pickup, dropoff: firstOffer.dropoff } : null} />
           {source === "sim" && online && <span className="absolute left-3 top-3 rounded-md border bg-card/95 px-2 py-1 text-[11px] font-medium text-muted-foreground shadow-xs">Simulated location · sent to the real API</span>}
         </div>
 

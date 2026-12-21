@@ -29,6 +29,8 @@ export type SimConfig = {
   seed: number;
   webhookSecret: string;
   adminToken?: string;
+  /** Cancel the run's leftover in-flight orders and take its riders offline once results are recorded (default true). */
+  cleanupAtEnd?: boolean;
   lateAcceptProbe: boolean;      // try to accept some offers after they expire (must 409)
   duplicateAcceptProbe: boolean; // fire parallel duplicate accepts (must yield exactly one assignment)
   paymentSecurityProbe: boolean; // forged / stale / tampered / replayed / second-event webhooks (all must be rejected)
@@ -113,6 +115,8 @@ function emptyMetrics() {
     orders_picked_up: 0,
     orders_delivered: 0,
     orders_cancelled: 0,
+    /** Orders still in flight when the run ended, cancelled afterwards so no orphans remain (not part of the results). */
+    cancelled_at_end: 0,
     waiting_for_capacity: 0,
     location_pings: 0,
     location_ping_errors: 0,
@@ -128,6 +132,8 @@ function emptyMetrics() {
     ready_to_offer_s: { p50: null as number | null, p95: null as number | null, p99: null as number | null },
     ready_to_assign_s: { p50: null as number | null, p95: null as number | null, p99: null as number | null },
     throughput_rps: 0,
+    /** Sampled every 3 s (max 200 points) so a viewer joining mid-run sees the whole curve. */
+    history: [] as Array<{ t: number; created: number; assigned: number; delivered: number; waiting: number }>,
     invariants: null as null | { ok: boolean; results: Array<{ name: string; violations: number }> },
     errors: [] as string[],
   };
@@ -192,7 +198,6 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   const riders: RiderState[] = actors.riders.map((a) => ({ a, pos: a.location ?? jitter(cfg.center, cfg.radiusM, rnd), holding: new Map(), silentUntil: 0, seenOffers: new Set() }));
   const orders = new Map<string, OrderState>();
   const acceptedBy = new Map<string, string>(); // order -> rider (first successful accept)
-  let arrivalsDone = false;
 
   const progress = setInterval(() => {
     m.elapsed_s = Math.round((Date.now() - t0) / 1000);
@@ -201,6 +206,17 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     const held = riders.reduce((s, r) => s + r.holding.size, 0);
     m.rider_utilization_pct = Math.round((held / Math.max(1, riders.length * cfg.riderCapacity)) * 1000) / 10;
     m.waiting_for_capacity = [...orders.values()].filter((o) => o.status === 'READY' && !o.rider).length;
+    // Live estimate from client-observed times (offer seen on the rider's next poll); replaced by
+    // server timestamps from each order's timeline when the run completes.
+    const live = [...orders.values()].filter((o) => o.readyAt);
+    const toOffer = live.filter((o) => o.firstOfferAt).map((o) => (o.firstOfferAt! - o.readyAt!) / 1000);
+    const toAssign = live.filter((o) => o.assignedAt).map((o) => (o.assignedAt! - o.readyAt!) / 1000);
+    m.ready_to_offer_s = { p50: pct(toOffer, 50), p95: pct(toOffer, 95), p99: pct(toOffer, 99) };
+    m.ready_to_assign_s = { p50: pct(toAssign, 50), p95: pct(toAssign, 95), p99: pct(toAssign, 99) };
+    if (m.elapsed_s % 3 === 0 && m.history.at(-1)?.t !== m.elapsed_s) {
+      m.history.push({ t: m.elapsed_s, created: m.orders_created, assigned: m.orders_assigned, delivered: m.orders_delivered, waiting: m.waiting_for_capacity });
+      if (m.history.length > 200) m.history.splice(0, m.history.length - 200);
+    }
     onProgress?.(m);
   }, 1000);
 
@@ -367,7 +383,7 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     flows.push(orderFlow(i));
     await sleep(gap);
   }
-  arrivalsDone = true;
+  let stoppedByUser = control.stopped; // the loop above exits early only on a user stop
   await Promise.all(flows);
 
   // 4) Settle: keep riders moving until everything paid is delivered (or grace ends).
@@ -375,7 +391,8 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   const settleEnd = Date.now() + cfg.graceSec * 1000;
   const live = () => [...orders.values()].filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED' && o.status !== 'PLACED');
   while (!control.stopped && Date.now() < settleEnd && live().length) await sleep(500);
-  control.stopped = true;
+  stoppedByUser ||= control.stopped; // a stop during settling also truncates the run
+  control.stopped = true;              // from here on, only to end the rider loops
   await Promise.allSettled(riderLoops);
   clearInterval(progress);
 
@@ -405,7 +422,26 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     const inv = await http('GET', '/api/ops/invariants', cfg.adminToken);
     if (inv.status === 200) m.invariants = { ok: inv.data.ok, results: inv.data.results.map((r: any) => ({ name: r.name, violations: r.violations })) };
   }
-  m.phase = control.stopped && !arrivalsDone ? 'stopped' : 'completed';
+  // 6) Clean up AFTER results are frozen: in-flight orders would otherwise sit forever with a
+  // silent rider and pollute ops views (delays, active counts). Same public API, real cancel rules:
+  // the restaurant cancels up to READY; only an admin may cancel a picked-up order.
+  if (cfg.cleanupAtEnd !== false) {
+    m.phase = 'cleaning up';
+    onProgress?.(m);
+    const frozen = { http_requests: m.http_requests, failed_requests: m.failed_requests, errors: [...m.errors] };
+    const open = list.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED');
+    for (let i = 0; i < open.length; i += 20) {
+      await Promise.all(open.slice(i, i + 20).map(async (o) => {
+        const token = o.status === 'PICKED_UP' ? cfg.adminToken : o.restaurant.token;
+        if (!token) return;
+        const r = await http('POST', `/api/orders/${o.id}/status`, token, { status: 'CANCELLED', reason: 'simulation ended' });
+        if (r.status === 200) { o.status = 'CANCELLED'; m.cancelled_at_end++; }
+      }));
+    }
+    await Promise.all(riders.map((r) => http('POST', `/api/riders/${r.a.id}/availability`, r.a.token, { online: false })));
+    Object.assign(m, frozen); // cleanup traffic is not part of the run's results
+  }
+  m.phase = stoppedByUser ? 'stopped' : 'completed';
   onProgress?.(m);
   return { config: { ...cfg, actorsProvider: undefined, adminToken: undefined, webhookSecret: '[redacted]' }, metrics: m, orders: list.map((o) => ({ id: o.id, status: o.status, rider: o.rider ?? null })) };
 }

@@ -103,7 +103,7 @@ export function CommandCenter() {
           <Metric label="Active orders" value={o?.orders.active} hint={o ? `${o.orders.last_hour} in last hour` : undefined} />
           <Metric label="Unassigned" value={o?.orders.unassigned} tone={o?.orders.unassigned > 20 ? "warn" : "default"} hint="READY, no rider" />
           <Metric label="Pending offers" value={o?.dispatch.pending_offers} hint={o ? `${o.dispatch.expired_1h} expired / 1h` : undefined} />
-          <Metric label="Available riders" value={o?.riders.available} tone="good" hint={o ? `${o.riders.busy} busy · ${o.riders.offline} offline` : undefined} />
+          <Metric label="Available riders" value={o?.riders.available} tone="good" hint={o ? <span title="Available: online, fresh location, a free slot. Busy: carrying at least one order (can still be available). Offline: silent for 60 s or switched off.">{o.riders.busy} busy · {o.riders.offline} offline</span> : undefined} />
           <Metric label="Utilization" value={o?.riders.utilization_pct} digits={1} suffix="%" hint="slots in use, online" />
           <Metric label="Avg assignment" value={o?.dispatch.avg_assignment_s} digits={1} suffix="s" hint={o ? `p95 ${duration(o.dispatch.p95_assignment_s)}` : "READY → assigned"} />
           <Metric label="On-time rate" value={o?.rates.on_time_pct} digits={1} suffix="%" hint={o ? `≤ ${o.rates.sla_minutes} min, 24h` : undefined} />

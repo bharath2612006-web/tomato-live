@@ -161,7 +161,12 @@ export default function TrackOrder() {
                 </AnimatePresence>
                 {eta && !terminal && o.payment_status === "PAID" && (
                   <p className="tnum mt-1 text-xs text-muted-foreground">
-                    {eta.remaining_m != null && <>{distance(eta.remaining_m)} remaining · </>}confidence {eta.confidence}{eta.batched && " · shared route"} · {eta.note}
+                    {[
+                      eta.remaining_m != null ? `${distance(eta.remaining_m)} remaining` : null,
+                      eta.batched ? "shared route" : null,
+                      // The headline already states the stage; the note only adds something when the estimate is uncertain.
+                      eta.confidence === "high" ? null : eta.note,
+                    ].filter(Boolean).join(" · ")}
                   </p>
                 )}
                 {o.payment_status === "PENDING" && o.status === "PLACED" && (

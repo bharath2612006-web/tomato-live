@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { Radio } from "lucide-react";
 import { describe, TONE_DOT, type FeedEvent } from "@/lib/events";
 import { clock, shortId } from "@/lib/format";
@@ -18,14 +18,14 @@ export function EventFeed({ events, onOrder }: { events: FeedEvent[]; onOrder: (
   }
   return (
     <ol className="divide-y" aria-live="polite" aria-label="Live event feed">
-      <AnimatePresence initial={false}>
+      {/* No layout animation: under load events arrive faster than any position transition,
+          and animating 120 rows per insert overlaps them. New rows only fade in. */}
         {rows.slice(0, 120).map(({ e, d }) => (
           <motion.li
             key={e.key}
-            layout="position"
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.25 }}
             className="flex items-start gap-2.5 px-4 py-2"
           >
             <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", TONE_DOT[d!.tone])} aria-hidden />
@@ -45,7 +45,6 @@ export function EventFeed({ events, onOrder }: { events: FeedEvent[]; onOrder: (
             </div>
           </motion.li>
         ))}
-      </AnimatePresence>
     </ol>
   );
 }
