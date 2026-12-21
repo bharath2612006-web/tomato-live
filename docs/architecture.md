@@ -1,0 +1,187 @@
+# Architecture
+
+Tomato Live is a **modular monolith**: one TypeScript codebase (`apps/server`) with three
+independently runnable processes that share the same domain modules, plus a Next.js
+frontend (`apps/web`).
+
+| Process | Entry point | Responsibility |
+| --- | --- | --- |
+| API | `src/api/main.ts` | HTTP API, auth, validation, SSE gateway, location ingestion, webhook verification. Never dispatches. |
+| Dispatch worker | `src/worker/main.ts` | Outbox relay, BullMQ consumers (dispatch, offer expiry), expiry/retry sweeper, surge zones, retention, heartbeat. |
+| Simulation runner | `src/sim/runner.ts` | Executes simulation runs queued from the UI by driving the **public HTTP API** (same code as `pnpm simulate`). |
+| Web | `apps/web` | Ops command center, customer app, kitchen board, rider app, simulation lab, system health. |
+
+PostgreSQL + PostGIS is the source of truth for orders, payments, offers, assignments,
+rider capacity and current rider locations. Redis carries queues (BullMQ), pub/sub fan-out,
+per-order replay streams, rate-limit counters and small caches. Losing Redis loses no
+business state.
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    C[Customer app]:::c
+    K[Kitchen board]:::c
+    R[Rider app / evaluator]:::c
+    O[Ops + sim lab]:::c
+    P[Payment provider<br/>mock or real]:::c
+  end
+  subgraph API["API process(es)"]
+    H[HTTP routes<br/>auth · zod · rate limit]
+    S[SSE gateway]
+    W[Webhook verify<br/>raw-body HMAC]
+  end
+  subgraph Worker["Dispatch worker(s)"]
+    RL[Outbox relay]
+    DQ[Dispatch consumer]
+    EX[Offer-expiry consumer]
+    SW[Sweeper 1s<br/>overdue offers · retries]
+    Z[Surge zones 5s]
+  end
+  PG[(PostgreSQL + PostGIS<br/>orders · offers · assignments<br/>rider_locations · outbox)]
+  RD[(Redis<br/>BullMQ · pub/sub · streams · limits)]
+
+  C & K & R & O --> H
+  P --> W
+  H -->|tx: state change + outbox row| PG
+  W -->|tx: payment + outbox row| PG
+  PG -->|LISTEN/NOTIFY + poll| RL
+  RL -->|publish| RD
+  RL -->|enqueue| RD
+  RD --> DQ & EX
+  DQ -->|SELECT … FOR UPDATE<br/>atomic reservation| PG
+  EX --> PG
+  SW --> PG
+  RD -->|pub/sub| S
+  S -->|events| C & K & R & O
+classDef c fill:#fff,stroke:#d7322d
+```
+
+## Request → event → side effect
+
+Every state change follows one pattern (`src/lib/outbox.ts` → `emit()`):
+
+1. The HTTP handler validates input (zod), authorizes the actor, and runs **one
+   transaction** that changes business rows **and** inserts an `outbox` row.
+2. `pg_notify` wakes the relay in the worker. A 500 ms poll covers a missed notification.
+   The relay (`src/worker/relay.ts`) reads unpublished rows with
+   `FOR UPDATE SKIP LOCKED`, so several workers can run safely.
+3. For each event the relay:
+   - publishes to Redis pub/sub (live SSE),
+   - appends status events to a per-order Redis Stream (`Last-Event-ID` replay),
+   - triggers reactions: `order.ready` enqueues a dispatch job, `offer.created` schedules
+     an expiry job, and capacity release re-kicks waiting orders,
+   - and, for stage changes, publishes a freshly computed ETA.
+4. The row is marked published only after all of that succeeds. Delivery is
+   **at-least-once**, and every consumer is idempotent (see `concurrency.md`).
+
+Because the outbox row commits atomically with the state change, a crash can only delay
+an event, never lose it. That is why dispatch can never be "forgotten" for a READY order.
+The 1 s sweeper also re-enqueues any READY order whose `next_dispatch_at` is due.
+
+## Modules (`apps/server/src/modules`)
+
+| Module | Key files | Notes |
+| --- | --- | --- |
+| auth | `auth.ts`, `routes.ts` | JWT (HS256, `jose`), argon2id, role guards, `actorOf()` |
+| orders | `state-machine.ts`, `service.ts`, `serialize.ts` | `decideTransition()` is the single transition authority; idempotent `createOrder()` |
+| payments | `signature.ts`, `service.ts` | `verifySignature()` (timing-safe, tolerance), `handleWebhook()` |
+| riders | `service.ts` | `ingestLocation()` upsert, `acceptOffer()`, `rejectOffer()`, availability |
+| dispatch | `engine.ts`, `capacity.ts`, `route-planner.ts`, `surge.ts` | `dispatchOrder()`, `expireOffer()`, batching, H3 surge |
+| tracking | `snapshot.ts`, `live.ts`, `eta.ts`, `hub.ts`, `sse.ts` | SSE gateway, ETA with smoothing, one Redis subscriber per process |
+| support | `tools.ts`, `service.ts`, `llm.ts`, `delays.ts` | Tool-calling LLM plus a grounded deterministic fallback; delay classifier |
+| ops / sim / eval | | Dashboards, simulation control, evaluator actors |
+
+## Sequence: order to doorstep
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Cu as Customer
+  participant API
+  participant PG as Postgres
+  participant Wk as Worker
+  participant Rd as Rider
+  Cu->>API: POST /api/orders (Idempotency-Key)
+  API->>PG: tx: idempotency key + order(PLACED, payment PENDING) + outbox
+  Note over API: Payment provider → POST /api/payments/webhook (signed)
+  API->>PG: tx: claim event id + mark PAID + outbox
+  Note over API: Restaurant → status ACCEPTED, then READY
+  API->>PG: tx: READY + outbox(order.ready)
+  PG-->>Wk: NOTIFY → relay → BullMQ dispatch job
+  Wk->>PG: tx: lock order, KNN candidates, reserve rider slot, insert offer (expires in 30 s)
+  Wk-->>Rd: offer via SSE (and GET /api/riders/:id/offers)
+  Rd->>API: POST /api/riders/:id/offers/:offerId/accept
+  API->>PG: tx: lock order → offer, check expiry with clock_timestamp(), create assignment
+  API-->>Cu: SSE rider_assigned, rider_location, eta_updated …
+  Rd->>API: status PICKED_UP → DELIVERED (capacity released exactly once)
+```
+
+## Offer expiration
+
+```mermaid
+sequenceDiagram
+  participant Wk as Worker
+  participant PG as Postgres
+  participant Rd as Rider
+  Wk->>PG: insert offer (PENDING, expires_at = now+30s), reserve slot
+  Wk->>Wk: BullMQ delayed job expire-<offerId> (+250 ms)
+  alt rider accepts in time
+    Rd->>PG: accept tx (expires_at > clock_timestamp()) → ACCEPTED
+    Wk->>PG: expiry job finds status≠PENDING → no-op
+  else timer fires first
+    Wk->>PG: guarded UPDATE … WHERE status='PENDING' AND expires_at<=clock_timestamp()
+    Wk->>PG: release slot, next_dispatch_at=now → next nearest rider
+    Rd->>PG: late accept → 409 OFFER_EXPIRED
+  else expiry job lost or delayed
+    Note over PG: accept tx still rejects (DB clock check)<br/>1 s sweeper expires overdue offers
+  end
+```
+
+## Live tracking
+
+```mermaid
+sequenceDiagram
+  participant Cu as Customer browser
+  participant API as Any API instance
+  participant RD as Redis
+  participant Rd as Rider
+  Cu->>API: GET /api/orders/:id/track (Bearer, Last-Event-ID?)
+  API->>API: authorize (customer owns order)
+  API->>RD: SUBSCRIBE ch:order:id (before snapshot, so no gap)
+  API->>RD: XRANGE xs:order:id after Last-Event-ID (replay)
+  API-->>Cu: snapshot (order, rider, ETA, timeline)
+  Rd->>API: POST location (every 5 s)
+  API->>RD: PUBLISH rider_location + eta_updated (off request path)
+  RD-->>API: fan-out to every instance's subscriber
+  API-->>Cu: event: rider_location / eta_updated / heartbeat (15 s)
+```
+
+## AI support tool-calling
+
+```mermaid
+flowchart LR
+  Q[POST /api/support/ask<br/>question + order_id] --> A{actor owns order?}
+  A -- no --> X[404, no data]
+  A -- yes --> M{LLM configured?}
+  M -- yes --> L[LLM with 10 read-only tools<br/>identity bound server-side]
+  L -->|tool calls| T[tools.ts → SQL scoped to actor]
+  T --> L
+  L --> V[validateAnswer: status / payment / ETA<br/>must match tool facts]
+  V -- mismatch or provider error --> D
+  M -- no --> D[Deterministic answer<br/>from the same tools]
+  V -- ok --> R[answer + tool_calls + facts]
+  D --> R
+```
+
+## Delivery guarantees (honest version)
+
+- **Outbox to Redis:** at-least-once. Duplicates are possible after a crash between publish
+  and commit. Consumers dedupe through DB state and BullMQ `jobId`s.
+- **Dispatch jobs:** at-least-once. `dispatchOrder()` is idempotent: it takes the order row
+  lock, and an existing unexpired PENDING offer means "skip".
+- **SSE:** best-effort live delivery. Status events are replayable from the per-order stream
+  (`Last-Event-ID`); location and ETA events are droppable by design, since newer ones
+  supersede them.
+- **Exactly-once effects** are guaranteed only where they matter, by database constraints
+  and guarded updates: one assignment per order, capacity never exceeded, each payment
+  applied once, each slot released once.

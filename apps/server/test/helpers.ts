@@ -11,13 +11,14 @@ export async function getApp() {
 }
 
 export type Res = { status: number; body: any; headers: Record<string, any> };
-export async function api(method: string, url: string, o: { token?: string; body?: unknown; raw?: string; headers?: Record<string, string> } = {}): Promise<Res> {
+export async function api(method: string, url: string, o: { token?: string; body?: unknown; raw?: string; headers?: Record<string, string>; remoteAddress?: string } = {}): Promise<Res> {
   const a = await getApp();
   const payload = o.raw ?? (o.body === undefined ? undefined : JSON.stringify(o.body));
   const r = await a.inject({
     method: method as any, url,
     headers: { ...(payload !== undefined ? { 'content-type': 'application/json' } : {}), ...(o.token ? { authorization: `Bearer ${o.token}` } : {}), ...o.headers },
     payload,
+    ...(o.remoteAddress ? { remoteAddress: o.remoteAddress } : {}),
   });
   let body: any = r.body;
   try { body = JSON.parse(r.body); } catch { /* text */ }

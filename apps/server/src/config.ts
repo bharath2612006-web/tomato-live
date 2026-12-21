@@ -14,6 +14,8 @@ const schema = z.object({
   JWT_SECRET: z.string().min(16).default('dev-only-jwt-secret-change-me-please'),
   JWT_TTL_SECONDS: z.coerce.number().int().default(12 * 3600),
   EVAL_TOKEN_TTL_SECONDS: z.coerce.number().int().default(48 * 3600),
+  // Trust X-Forwarded-For only behind a known proxy: 'false' (default), 'true', a hop count, or an IP/CIDR list.
+  TRUST_PROXY: z.string().default('false'),
   CORS_ORIGINS: z.string().default('http://localhost:3200,http://127.0.0.1:3200'),
   ENABLE_EVAL_ENDPOINTS: bool(false),
   ENABLE_DEMO_FEATURES: bool(false),
@@ -37,8 +39,6 @@ const schema = z.object({
   AVG_SPEED_KMPH: z.coerce.number().default(22),
   ROAD_FACTOR: z.coerce.number().default(1.35),
   PICKUP_OVERHEAD_MIN: z.coerce.number().default(3),
-  ROUTING_PROVIDER: z.enum(['haversine', 'osrm']).default('haversine'),
-  OSRM_URL: z.string().default('https://router.project-osrm.org'),
   LLM_PROVIDER: z.enum(['none', 'openai']).default('none'),
   LLM_BASE_URL: z.string().default('https://api.openai.com/v1'),
   LLM_API_KEY: z.string().default(''),

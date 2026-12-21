@@ -1,0 +1,70 @@
+# Deployment
+
+> Nothing has been deployed publicly. This is the plan for when publication is authorized.
+
+## Local (verified)
+
+```bash
+pnpm install
+pnpm setup          # starts PostgreSQL+PostGIS and Redis in Docker, migrates, seeds demo data
+pnpm dev            # API :4100, worker, sim runner, web :3200
+```
+
+Or run the whole stack in containers:
+
+```bash
+docker compose --profile app up --build    # postgres, redis, migrate (+seed), api, worker, simrunner, web
+```
+
+Images: `infrastructure/docker/server.Dockerfile` (one image; the entry point picks
+`dist/api.js`, `dist/worker.js`, `dist/simrunner.js` or `dist/migrate.js`) and
+`infrastructure/docker/web.Dockerfile` (Next.js standalone). Configuration for compose is
+`.env.docker`, which holds local-only dev secrets.
+
+## What production needs
+
+| Need | Why |
+| --- | --- |
+| Long-running Node processes for the API **and** the worker | BullMQ consumers, the outbox relay (`LISTEN`) and the 1 s sweeper are persistent. **Serverless functions are not suitable.** |
+| PostgreSQL 15+ with **PostGIS** | KNN dispatch, geography types |
+| Redis 7 (`noeviction`, AOF on) | Queues and replay streams must not be evicted |
+| HTTP/1.1 keep-alive, idle timeout ≥ 60 s, no response buffering | SSE (`X-Accel-Buffering: no` is sent) |
+| HTTPS | Tokens travel in headers |
+
+Suitable platforms: Render, Railway or Fly.io (web service + background worker + managed
+Postgres with PostGIS + Redis), or a single VM running `docker compose`. The frontend can go
+on the same platform or on Vercel. It only needs `NEXT_PUBLIC_API_URL` at build time.
+
+## Environment (production)
+
+| Variable | Value |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `HOST` / `PORT` | `0.0.0.0` / platform port |
+| `DATABASE_URL`, `REDIS_URL` | managed instances |
+| `JWT_SECRET` | `openssl rand -hex 32` (startup fails on the dev default) |
+| `CORS_ORIGINS` | the frontend origin |
+| `TRUST_PROXY` | `1` behind the platform's load balancer |
+| `ENABLE_EVAL_ENDPOINTS` | **`true`** for the evaluation deployment |
+| `WEBHOOK_SECRET` | **`whsec_aiopen_r2_test`** for the evaluation deployment |
+| `ADMIN_PASSWORD` | a private value, set before the first migrate/seed |
+| `MOCK_PAYMENTS_ENABLED`, `ENABLE_DEMO_FEATURES` | `true` only on the evaluation/demo deployment |
+| `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | optional; without them, support uses the deterministic grounded mode |
+| `METRICS_TOKEN` | protects `/metrics` |
+
+Release steps: run `node dist/migrate.js --seed` once (idempotent), then start the API and
+worker. Health checks: `/health/live` for liveness, `/health/ready` for readiness
+(database + Redis).
+
+## Security implications of the evaluation configuration
+
+`ENABLE_EVAL_ENDPOINTS=true` plus the **published** webhook secret means anyone who knows
+the URL can create actors and mark orders paid. Use a dedicated database with evaluation
+data only, keep the admin password private, and turn both off (and rotate the secret)
+after evaluation. See `security.md`.
+
+## CI
+
+`.github/workflows/ci.yml` runs on push and PR. It starts PostGIS and Redis service
+containers, then runs install, typecheck (server + web), unit, integration and concurrency
+tests, the production build, and finally a Docker image build.

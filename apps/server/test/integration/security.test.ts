@@ -121,6 +121,19 @@ describe('rate limiting', () => {
     expect((await api('POST', '/api/support/ask', { token: c2!.token, body: { question: 'where is my order?' } })).status).toBe(200);
   });
 
+  it('per-IP limits cannot be dodged by spoofing X-Forwarded-For (TRUST_PROXY off by default)', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 35; i++) {
+      const r = await api('POST', '/api/auth/login', {
+        body: { email: 'nobody@example.com', password: 'wrong-password' },
+        headers: { 'x-forwarded-for': `10.9.${i}.1` },
+        remoteAddress: '192.0.2.77', // own address so other tests' logins are unaffected
+      });
+      statuses.push(r.status);
+    }
+    expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(0);
+  });
+
   it('never throttles a rider pinging every 5 s', async () => {
     const a = await actors({ riders: 1, near: uniqueCenter() });
     const rd = a.riders[0]!;

@@ -1,0 +1,247 @@
+# API contract
+
+Base URL (local): `http://localhost:4100`. Interactive OpenAPI docs: **`/docs`**; JSON at
+`/docs/json`. All required endpoints use exactly the paths from the brief, with no `/v1`
+prefix and no response envelope.
+
+Auth: `Authorization: Bearer <JWT>` (HS256). Roles: `CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`.
+Tokens from `POST /api/eval/actors` work directly.
+
+## Error format (every error, every route)
+
+```json
+{ "error": { "code": "PAYMENT_REQUIRED", "message": "The order cannot be accepted until payment has succeeded.",
+             "request_id": "c382e347-…", "details": { "from": "PLACED", "to": "ACCEPTED" } } }
+```
+
+`request_id` also comes back as the `x-request-id` header, and you can supply your own.
+Validation errors are `400 VALIDATION_ERROR` with `details.issues[]` listing field paths.
+Stack traces and SQL never leak; 5xx responses return `INTERNAL_ERROR`.
+
+| Status | Typical codes |
+| --- | --- |
+| 400 | `VALIDATION_ERROR`, `IDEMPOTENCY_KEY_REQUIRED`, `MALFORMED_SIGNATURE`, `MISSING_SIGNATURE`, `INVALID_PAYLOAD` |
+| 401 | `UNAUTHORIZED` (missing token), `INVALID_TOKEN`, `TOKEN_EXPIRED`, `INVALID_SIGNATURE`, `STALE_TIMESTAMP` |
+| 403 | `FORBIDDEN`, `NOT_ASSIGNED_RIDER` |
+| 404 | `ORDER_NOT_FOUND` (also returned for other people's orders, to avoid leaking existence), `OFFER_NOT_FOUND` |
+| 409 | `INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `PAYMENT_ALREADY_PROCESSED` |
+| 422 | `IDEMPOTENCY_KEY_REUSED`, `AMOUNT_MISMATCH`, `ORDER_NOT_FOUND` (webhook) |
+| 429 | `RATE_LIMITED` (+ `Retry-After` header and `details.retry_after_seconds`) |
+
+## Evaluator hooks (exact)
+
+### `POST /api/eval/actors`  (requires `ENABLE_EVAL_ENDPOINTS=true`, otherwise 404)
+
+```json
+{ "riders": 100, "restaurants": 10, "customers": 200, "near": { "lat": 12.9716, "lng": 77.5946 }, "rider_capacity": 2 }
+```
+
+Returns the following, with an extra `location` per actor for convenience:
+
+```json
+{ "riders": [{ "id": "b90d…", "token": "<jwt>", "capacity": 2, "location": { "lat": 12.93, "lng": 77.63 } }],
+  "restaurants": [{ "id": "37e8…", "token": "<jwt>", "location": { … } }],
+  "customers": [{ "id": "80c2…", "token": "<jwt>", "location": { … } }] }
+```
+
+Actors are scattered within a few km of `near`. Riders start ONLINE with a fresh location,
+so they're dispatchable immediately. Each restaurant gets a small menu. Each customer gets
+a saved address and location. All are tagged `eval:<batch>`, which isolates them from demo
+and simulation data.
+
+### `GET /api/riders/:id/offers`  (that rider, or admin)
+
+```json
+{ "offers": [{ "offer_id": "…", "order_id": "…", "status": "PENDING", "expires_at": "…", "seconds_left": 27.4,
+               "pickup_distance_m": 812, "trip_distance_m": 2140, "batch": false, "order_total": 15000,
+               "restaurant": { "name": "…", "address": "…" }, "pickup": {…}, "dropoff": {…} }] }
+```
+
+Only unexpired PENDING offers, judged by the database clock.
+
+### `POST /api/payments/webhook`
+
+Body `{"id","type":"payment.succeeded","data":{"order_id","amount"}}`, header
+`X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`.
+The secret is `WEBHOOK_SECRET` (`whsec_aiopen_r2_test` for evaluation).
+
+| Case | Response |
+| --- | --- |
+| Valid, first delivery | `200 {"received":true,"event_id","order_id","payment_status":"PAID"}` |
+| Same event id again (replay) | `409 DUPLICATE_EVENT`, no side effects |
+| Different event id, order already paid | `409 PAYMENT_ALREADY_PROCESSED`, recorded, no side effects |
+| Bad HMAC / wrong secret / tampered body | `401 INVALID_SIGNATURE` |
+| Timestamp outside ±300 s | `401 STALE_TIMESTAMP` |
+| Header missing or malformed | `400 MISSING_SIGNATURE` / `MALFORMED_SIGNATURE` |
+| Amount ≠ order total | `422 AMOUNT_MISMATCH`. The event id is **not** consumed, so a correct event can still follow. |
+| Unknown order | `422 ORDER_NOT_FOUND` |
+| `payment.failed` | `200`, payment_status `FAILED` (order stays PLACED; it can be cancelled or paid later) |
+
+`amount` is in **paise** (minor units), the same unit as the order's `total`.
+
+## Required endpoints
+
+### `POST /api/orders`  (CUSTOMER, header `Idempotency-Key` required)
+
+Minimal body, as the evaluator would send:
+
+```json
+{ "restaurant_id": "37e8…" }
+```
+
+Full body, all fields optional except `restaurant_id`:
+
+```json
+{ "restaurant_id": "…",
+  "items": [{ "menu_item_id": "…", "quantity": 2 }],          // or { "name", "price", "quantity" }
+  "delivery_location": { "lat": 12.98, "lng": 77.61 },          // alias: dropoff / dropoff_location / {latitude, longitude}
+  "delivery_address": "Flat 402 …", "notes": "no onions" }
+```
+
+Defaults: if `items` is omitted, the restaurant's first menu item is used once. If
+`delivery_location` is omitted, the customer's saved location is used. Delivery fee is ₹30
+(3000 paise), and the maximum delivery distance is 20 km.
+
+Response `201`: an order JSON (see below). Repeating with the same key and same payload
+returns the same order (201, header `idempotent-replayed: true`). Same key with a different
+payload returns `422 IDEMPOTENCY_KEY_REUSED`. Keys are scoped to (customer, operation) and
+kept for 24 h.
+
+### Order JSON (`GET /api/orders/:id`, and every order-returning route)
+
+```json
+{ "id": "63dd…", "status": "PLACED", "total": 15000, "subtotal": 12000, "delivery_fee": 3000, "currency": "INR",
+  "payment_status": "PENDING", "customer_id": "…", "restaurant_id": "…", "rider_id": null,
+  "restaurant": { "id", "name", "address", "prep_minutes" }, "rider": null, "customer": { "id", "name" },
+  "pickup": { "lat", "lng" }, "dropoff": { "lat", "lng", "address" },
+  "items": [{ "id", "menu_item_id", "name", "unit_price", "quantity" }],
+  "dispatch_attempts": 0, "created_at": "…", "paid_at": null, "accepted_at": null, "ready_at": null,
+  "assigned_at": null, "picked_up_at": null, "delivered_at": null, "cancelled_at": null }
+```
+
+Visibility: a customer sees only their own orders, a restaurant only its orders, a rider
+only orders assigned to them, an admin everything. Any other caller gets 404.
+
+### `POST /api/orders/:id/status`
+
+Body `{"status": "ACCEPTED" | "READY" | "PICKED_UP" | "DELIVERED" | "CANCELLED", "reason"?: "…"}`.
+
+| To | Who |
+| --- | --- |
+| ACCEPTED | that order's restaurant (or admin), only after payment succeeded |
+| READY | that order's restaurant (or admin). This triggers async dispatch. |
+| PICKED_UP, DELIVERED | the assigned rider only |
+| CANCELLED | customer from PLACED/ACCEPTED; restaurant from PLACED/ACCEPTED/READY; admin up to PICKED_UP; riders never |
+
+Repeating the current status returns 200 (no-op). Skips, backwards moves and terminal
+orders return 409.
+
+### `POST /api/riders/:id/location`  (that rider)
+
+```json
+{ "lat": 12.9716, "lng": 77.5946, "heading": 90, "speed": 6.5, "accuracy": 8, "recorded_at": "2026-12-21T10:00:00Z" }
+```
+
+Aliases are accepted: `latitude`/`longitude`, `lon`, `bearing`, `speed_mps`, and epoch
+`timestamp`. Response: `{"accepted":true,"applied":true,"online":true,"came_online":false,"server_time":"…"}`.
+`applied:false` means the fix was older than the stored one; liveness is still refreshed.
+
+### `POST /api/riders/:id/offers/:offerId/accept`  (that rider)
+
+| Case | Response |
+| --- | --- |
+| Valid, in time | `200 {"offer_id","order_id","rider_id","assignment_id","status":"ACCEPTED","assigned_at","idempotent_replay":false}` |
+| Same rider retries | `200 … "idempotent_replay": true` |
+| After `expires_at` (DB clock), whether or not the expiry job ran | `409 OFFER_EXPIRED` |
+| Order cancelled or otherwise taken | `409 ORDER_NOT_AVAILABLE` |
+| Someone else's offer | `404 OFFER_NOT_FOUND` |
+
+Also: `POST /api/riders/:id/offers/:offerId/reject` and `POST /api/riders/:id/availability {"online": bool}`.
+
+### `GET /api/orders/:id/track` (Server-Sent Events)
+
+```bash
+curl -N http://localhost:4100/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOKEN"
+```
+
+| Event | When | Data |
+| --- | --- | --- |
+| `snapshot` | First, and after every reconnect | `{order, rider_location, eta, timeline}` |
+| `payment_status`, `order_status` | Payment or status change (has `id:`) | `{order_id, status, at, …}` |
+| `rider_assigned` | Accept (has `id:`) | `{rider:{id,name,vehicle}, offer_id}` |
+| `dispatch_update` | Offer sent, expired or rejected | `{offer_id, …}` (no rider identity) |
+| `rider_location` | Every applied ping of the assigned rider | `{lat, lng, heading, speed, recorded_at, server_time}` |
+| `eta_updated` | Each ping, and each stage change | `{stage, eta_minutes, eta_at, remaining_m, confidence, note, stale_location, basis}` |
+| `order_delivered`, `order_cancelled` | Terminal, then the stream ends | |
+| `heartbeat` | Every 15 s | `{t}` |
+
+Reconnect with a `Last-Event-ID` header to replay missed status events from the per-order
+Redis Stream. Browsers use fetch-based SSE with the same Bearer header, so no token ever
+goes in a URL. A non-streaming JSON snapshot is at `GET /api/orders/:id/tracking`.
+
+ETA `stage` values: `AWAITING_RESTAURANT` (also covers awaiting payment), `PREPARING`, `FINDING_RIDER`,
+`TO_RESTAURANT`, `TO_CUSTOMER`, `DONE`. `eta_minutes` is `null` (with `confidence:"none"`
+and a reason in `note`) when an honest estimate isn't possible: before the kitchen accepts,
+or when the assigned rider has been silent longer than the offline threshold.
+
+### `POST /api/support/ask`  (customer: own orders; admin: any)
+
+```json
+{ "question": "Why is my order late?", "order_id": "…" }   // order_id optional: defaults to the customer's latest active order
+```
+
+```json
+{ "answer": "…", "mode": "llm" | "deterministic", "order_id": "…",
+  "facts": { "status": "READY", "payment_status": "PAID", "eta_minutes": 14, … },
+  "tool_calls": [{ "name": "get_delay_reason", "args": {} }],
+  "validation": { "passed": true, "issues": [] }, "fallback_reason": "…" }
+```
+
+## Other endpoints (used by the frontend; all in `/docs`)
+
+- Auth: `POST /api/auth/login`, `POST /api/auth/register` (customer), `GET /api/auth/me`
+- Catalogue: `GET /api/restaurants?lat&lng`, `GET /api/restaurants/:id`
+- Orders: `GET /api/orders` (scoped to the caller), `GET /api/orders/:id/timeline`
+- Payments (local mock provider, `MOCK_PAYMENTS_ENABLED`): `POST /api/payments/mock/checkout`, `POST /api/payments/mock/security-scenarios`. Both sign server-side and call the real webhook; the browser never sees the secret.
+- Streams: `GET /api/events/stream` (per-actor), `GET /api/ops/stream` (admin)
+- Ops (admin): `overview`, `map`, `zones`, `events`, `delays`, `orders/:id`, `orders/:id/delay`, `riders/:id`, `system`, `invariants`
+- Simulation (admin): `GET /api/sim/presets`, `POST /api/sim/runs`, `GET /api/sim/runs[/:id]`, `…/stream`, `…/report`, `…/control`, `POST /api/sim/reset`
+- Health: `GET /health`, `/health/live`, `/health/ready`, `GET /metrics` (Prometheus; protected by `METRICS_TOKEN` when set)
+
+## Full lifecycle with curl
+
+```bash
+API=http://localhost:4100
+A=$(curl -s -X POST $API/api/eval/actors -H 'content-type: application/json' \
+  -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":12.9716,"lng":77.5946},"rider_capacity":2}')
+CT=$(echo $A | jq -r .customers[0].token); RID=$(echo $A | jq -r .restaurants[0].id)
+RT=$(echo $A | jq -r .restaurants[0].token); RIDER=$(echo $A | jq -r .riders[0].id); RDT=$(echo $A | jq -r .riders[0].token)
+
+ORDER=$(curl -s -X POST $API/api/orders -H "Authorization: Bearer $CT" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'content-type: application/json' -d "{\"restaurant_id\":\"$RID\"}")
+OID=$(echo $ORDER | jq -r .id); TOTAL=$(echo $ORDER | jq -r .total)
+
+# signed webhook (exact raw bytes)
+BODY="{\"id\":\"evt_$(uuidgen)\",\"type\":\"payment.succeeded\",\"data\":{\"order_id\":\"$OID\",\"amount\":$TOTAL}}"
+T=$(date +%s); SIG=$(printf '%s' "$T.$BODY" | openssl dgst -sha256 -hmac whsec_aiopen_r2_test | sed 's/^.* //')
+curl -s -X POST $API/api/payments/webhook -H "X-Signature: t=$T,v1=$SIG" -H 'content-type: application/json' --data-raw "$BODY"
+
+curl -s -X POST $API/api/orders/$OID/status -H "Authorization: Bearer $RT" -H 'content-type: application/json' -d '{"status":"ACCEPTED"}'
+curl -s -X POST $API/api/orders/$OID/status -H "Authorization: Bearer $RT" -H 'content-type: application/json' -d '{"status":"READY"}'
+sleep 1
+OFFER=$(curl -s $API/api/riders/$RIDER/offers -H "Authorization: Bearer $RDT" | jq -r .offers[0].offer_id)
+curl -s -X POST $API/api/riders/$RIDER/offers/$OFFER/accept -H "Authorization: Bearer $RDT"
+curl -s -X POST $API/api/riders/$RIDER/location -H "Authorization: Bearer $RDT" -H 'content-type: application/json' -d '{"lat":12.97,"lng":77.59}'
+curl -s -X POST $API/api/orders/$OID/status -H "Authorization: Bearer $RDT" -H 'content-type: application/json' -d '{"status":"PICKED_UP"}'
+curl -s -X POST $API/api/orders/$OID/status -H "Authorization: Bearer $RDT" -H 'content-type: application/json' -d '{"status":"DELIVERED"}'
+curl -s $API/api/orders/$OID -H "Authorization: Bearer $CT" | jq '{id,status,total}'
+```
+
+## Assumptions (where the brief is silent)
+
+1. `amount` and `total` are integer **paise**. Mixing rupees and paise would fail the amount check, deliberately.
+2. Orders start `PLACED` with `payment_status: PENDING`. The restaurant can only accept after a verified `payment.succeeded`.
+3. Duplicate webhooks return **409** (explicit replay rejection) rather than 200. The response code is the only difference: there are no side effects either way.
+4. One pending offer per order at a time (sequential offers, nearest first), with a 30 s TTL.
+5. A rider's capacity counts accepted orders **and** pending offers (reservations).
+6. Tracking uses SSE, not WebSocket: one-directional, proxy-friendly, and resumable with `Last-Event-ID`.

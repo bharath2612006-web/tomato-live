@@ -1,0 +1,129 @@
+# Database design
+
+Schema: `apps/server/db/migrations/001_init.sql`. Migrations are plain SQL files run in
+order by `src/db/migrate.ts` and tracked in `schema_migrations`; each file runs in a
+transaction. All timestamps are `timestamptz` (UTC). Money is **integer paise** everywhere
+(`int`, `CHECK > 0`), and floats are never used for money.
+
+```mermaid
+erDiagram
+  users ||--o| customers : "is a"
+  users ||--o| restaurants : "is a"
+  users ||--o| riders : "is a"
+  restaurants ||--o{ menu_items : sells
+  riders ||--o| rider_locations : "current fix (1 row)"
+  customers ||--o{ orders : places
+  restaurants ||--o{ orders : fulfils
+  riders ||--o{ orders : "rider_id (when assigned)"
+  orders ||--o{ order_items : contains
+  orders ||--o{ order_status_history : "audit trail"
+  orders ||--o{ dispatch_offers : "offered to riders"
+  dispatch_offers ||--o| rider_assignments : "accepted → assignment"
+  orders ||--o{ rider_assignments : ""
+  orders ||--o{ dispatch_events : "dispatch audit"
+  orders ||--o| payments : "settled by"
+  orders ||--o{ payment_events : "webhook events"
+  customers ||--o{ idempotency_keys : "scoped by customer"
+  orders ||--o| delay_classifications : "ops classification"
+
+  users { uuid id PK; text role; citext email UK; text password_hash; text tag }
+  riders { uuid id PK; int capacity; int load; text status }
+  rider_locations { uuid rider_id PK; geography location; timestamptz recorded_at; timestamptz last_seen }
+  orders { uuid id PK; text status; text payment_status; int subtotal; int delivery_fee; int total; geography pickup_location; geography dropoff_location; uuid rider_id; text zone; timestamptz next_dispatch_at }
+  dispatch_offers { uuid id PK; uuid order_id; uuid rider_id; text status; int distance_m; timestamptz expires_at; jsonb decision }
+  rider_assignments { uuid id PK; uuid order_id; uuid rider_id; uuid offer_id UK; text status }
+  payments { uuid id PK; uuid order_id UK; text provider_event_id UK; int amount }
+  payment_events { text id PK; text type; uuid order_id; int amount; text outcome }
+  idempotency_keys { uuid customer_id PK; text operation PK; text key PK; text request_hash; jsonb response_body; timestamptz expires_at }
+  outbox { bigint id PK; jsonb payload; timestamptz published_at; int attempts }
+```
+
+## Separation of hot and cold data
+
+| Kind | Table | Growth policy |
+| --- | --- | --- |
+| High-frequency, mutable | `rider_locations`: **one row per rider**, upserted on every ping | Bounded by rider count; no raw history kept |
+| Business records | `orders`, `order_items`, `payments`, `rider_assignments`, `dispatch_offers` | Permanent |
+| Audit | `order_status_history`, `dispatch_events` | `dispatch_events` pruned after 7 days; "no rider" misses are logged sparsely (first 3, then every 10th) |
+| Delivery plumbing | `outbox` | Published rows deleted after 24 h |
+| Idempotency | `idempotency_keys` | `expires_at` = 24 h, then purged |
+| Security log | `payment_rejections` | 7 days |
+
+The retention job runs in the worker every 10 minutes (`src/worker/main.ts`).
+
+## Constraints that carry invariants
+
+| Constraint | Meaning |
+| --- | --- |
+| `riders_load_within_capacity CHECK (load >= 0 AND load <= capacity)` | A rider can never be over capacity, even with buggy code |
+| `dispatch_offers_one_pending_per_order` UNIQUE `(order_id) WHERE status='PENDING'` | At most one live offer per order |
+| `rider_assignments_one_active_per_order` UNIQUE `(order_id) WHERE status='ACTIVE'` | Never two riders for one order |
+| `rider_assignments.offer_id UNIQUE` | One assignment per accepted offer |
+| `orders_paid_before_accept` | Beyond PLACED (other than CANCELLED) requires PAID or REFUNDED |
+| `orders_rider_when_moving` | PICKED_UP or DELIVERED requires a rider |
+| `orders_total_sum CHECK (total = subtotal + delivery_fee)` | Money is internally consistent |
+| `payments.order_id UNIQUE`, `payments.provider_event_id UNIQUE`, `payment_events.id PK` | Each order is paid once; each provider event is processed once |
+| `idempotency_keys PK (customer_id, operation, key)` | Idempotency scoped per customer and operation |
+| `offers_expiry_after_create`, `offers_responded_when_final`, `assignments_released_when_final` | State and timestamps stay coherent |
+
+## Indexes and the queries they serve
+
+| Index | Query |
+| --- | --- |
+| `rider_locations_gix` GiST `(location)` | Nearest-rider KNN `ORDER BY location <-> point` with `ST_DWithin` (dispatch) |
+| `rider_locations_last_seen_idx` | Offline announcements and freshness scans |
+| `restaurants_location_gix` GiST | "Restaurants near you" |
+| `orders_dispatch_queue_idx (next_dispatch_at, ready_at) WHERE status='READY' AND rider_id IS NULL` | Sweeper `dueOrders()`, oldest first |
+| `orders_active_status_idx (status, created_at) WHERE status NOT IN (DELIVERED, CANCELLED)` | Ops overview, delay classification |
+| `orders_customer_idx`, `orders_restaurant_idx`, `orders_rider_idx` | "My orders" per role, kitchen board |
+| `dispatch_offers_rider_pending_idx (rider_id, expires_at) WHERE PENDING` | `GET /api/riders/:id/offers` |
+| `dispatch_offers_expiry_idx (expires_at) WHERE PENDING` | Sweeper `expireOverdueOffers()` |
+| `rider_assignments_rider_active_idx WHERE ACTIVE` | Rider's active route, batching |
+| `outbox_unpublished_idx (id) WHERE published_at IS NULL` | Relay drain |
+
+Partial indexes keep the hot sets small: pending offers and waiting orders are a tiny
+fraction of all rows.
+
+## Location writes
+
+`ingestLocation()` (`modules/riders/service.ts`) makes **one statement per ping**:
+
+```sql
+insert into rider_locations … values (…, clock_timestamp())
+on conflict (rider_id) do update set
+  location    = case when excluded.recorded_at >= cur.recorded_at then excluded.location else cur.location end,
+  …
+  recorded_at = greatest(cur.recorded_at, excluded.recorded_at),
+  last_seen   = excluded.last_seen          -- server time, always refreshed
+```
+
+- Out-of-order fixes (older `recorded_at`) are kept out of the position but still prove
+  liveness through `last_seen`.
+- Device clocks in the future are clamped to server time + 5 s.
+- Freshness is always judged with the **database clock** (`last_seen > clock_timestamp() - 60 s`)
+  at query time, so offline detection doesn't depend on any cleanup job running on time.
+- Location fan-out (SSE, ETA) runs after the response, off the request path.
+- Riders that go silent stay ONLINE in `riders.status` (their intent) but are ineligible by
+  `last_seen`. Availability (`POST /api/riders/:id/availability`) is the explicit toggle.
+
+## Order state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED: POST /api/orders (payment PENDING)
+  PLACED --> ACCEPTED: restaurant/admin, only if payment PAID
+  ACCEPTED --> READY: restaurant/admin (outbox → dispatch)
+  READY --> PICKED_UP: assigned rider only
+  PICKED_UP --> DELIVERED: assigned rider only (releases capacity)
+  PLACED --> CANCELLED: customer · restaurant · admin
+  ACCEPTED --> CANCELLED: customer · restaurant · admin
+  READY --> CANCELLED: restaurant · admin (closes pending offer, releases assignment)
+  PICKED_UP --> CANCELLED: admin only
+  DELIVERED --> [*]
+  CANCELLED --> [*]
+```
+
+Payment status (`PENDING → PAID | FAILED`, later `REFUNDED`) is separate from order status.
+Repeating the same transition is an idempotent no-op (200); skipping, going backwards or
+moving a terminal order returns 409 with a specific code. Riders cannot cancel; they reject
+offers instead.

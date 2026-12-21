@@ -20,12 +20,20 @@ import { opsRoutes } from '../modules/ops/routes';
 import { healthRoutes } from '../modules/ops/health';
 import { simRoutes } from '../modules/sim/routes';
 
+/** 'false' | 'true' | '<hops>' | '<ip,cidr,…>' → Fastify trustProxy value. */
+function parseTrustProxy(v: string): boolean | string | ((address: string, hop: number) => boolean) {
+  if (v === 'true') return true;
+  if (v === 'false' || v === '') return false;
+  if (/^\d+$/.test(v)) { const hops = Number(v); return (_address, hop) => hop < hops; }
+  return v;
+}
+
 export async function buildApp() {
   const app = Fastify({
     loggerInstance: logger,
     logController: new LogController({ disableRequestLogging: true }),
     forceCloseConnections: true,
-    trustProxy: true,
+    trustProxy: parseTrustProxy(config.TRUST_PROXY),
     bodyLimit: 256 * 1024,
     genReqId: (req) => (req.headers['x-request-id'] as string)?.slice(0, 64) || randomUUID(),
     ajv: { customOptions: { coerceTypes: false } },

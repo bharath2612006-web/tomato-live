@@ -38,7 +38,9 @@ export async function seed(log = console.log) {
   if (exists.rowCount) { log('seed: demo data already present'); return; }
   const pw = await hashPassword(DEMO_PASSWORD);
   await withTx(async (tx) => {
-    await tx.query(`insert into users(role,email,password_hash,name,tag) values ('ADMIN','admin@demo.tomato.live',$1,'Ops Admin','demo')`, [pw]);
+    // Shared deployments: set ADMIN_PASSWORD so the admin is not guessable from the README.
+    const adminPw = process.env.ADMIN_PASSWORD ? await hashPassword(process.env.ADMIN_PASSWORD) : pw;
+    await tx.query(`insert into users(role,email,password_hash,name,tag) values ('ADMIN','admin@demo.tomato.live',$1,'Ops Admin','demo')`, [adminPw]);
     for (const r of RESTAURANTS) {
       const u = (await tx.query(`insert into users(role,email,password_hash,name,tag) values ('RESTAURANT',$1,$2,$3,'demo') returning id`, [r.email, pw, r.name])).rows[0];
       await tx.query(

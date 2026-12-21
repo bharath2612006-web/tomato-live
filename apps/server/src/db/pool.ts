@@ -12,6 +12,9 @@ export const pool = new pg.Pool({
   connectionTimeoutMillis: 10_000,
   statement_timeout: 15_000,
   application_name: process.env.SERVICE_NAME ?? 'tomato',
+  // Short OLTP queries: JIT compilation cost 30-120 ms on the 100k-rider KNN query
+  // versus ~10 ms without it (see docs/performance-results.md).
+  options: '-c jit=off',
 });
 pool.on('error', (err) => logger.error({ err }, 'pg pool error'));
 

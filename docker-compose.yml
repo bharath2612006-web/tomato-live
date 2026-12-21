@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: tomato
       POSTGRES_PASSWORD: tomato
       POSTGRES_DB: tomato
-    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB", "-c", "jit=off"]
     ports: ["55432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
