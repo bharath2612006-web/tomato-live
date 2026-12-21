@@ -110,22 +110,26 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
       secondRound = true;
     }
 
-    // Batching: a rider who already carries orders is eligible only if this
-    // order fits their route (detour, pickup gap and delay limits).
+    // Batching: riders already carrying orders are checked against their
+    // route (detour, pickup gap, delay). Idle riders and route-compatible busy
+    // riders are ranked first, nearest first; incompatible busy riders come
+    // after them, so free capacity is never left unused while an order waits.
     const busy = candidates.filter((c) => c.load > 0).map((c) => c.id);
     const jobs = config.BATCHING_ENABLED ? await riderJobs(tx, busy) : new Map<string, Job[]>();
     const newJob: Job = { order_id: o.id, picked: false, pickup, dropoff: { lat: o.dlat, lng: o.dlng } };
     const batchInfo = new Map<string, BatchCheck>();
-    const eligible = candidates.filter((c) => {
-      if (c.load === 0 || !config.BATCHING_ENABLED) return true;
+    const preferred: Candidate[] = [];
+    const fallback: Candidate[] = [];
+    for (const c of candidates) {
       const existing = jobs.get(c.id) ?? [];
-      if (!existing.length) return true;
+      if (c.load === 0 || !config.BATCHING_ENABLED || !existing.length) { preferred.push(c); continue; }
       const chk = checkBatch({ lat: c.lat, lng: c.lng }, existing, newJob, {
         maxDetourM: config.BATCH_MAX_DETOUR_M, maxPickupGapM: config.BATCH_MAX_PICKUP_GAP_M, maxDelayMin: config.BATCH_MAX_DELAY_MIN,
       });
       batchInfo.set(c.id, chk);
-      return chk.compatible;
-    });
+      (chk.compatible ? preferred : fallback).push(c);
+    }
+    const eligible = [...preferred, ...fallback]; // each list keeps nearest-first order
 
     for (const c of eligible) {
       // Atomic reservation. 0 rows => rider filled up / went offline meanwhile; try next.
@@ -148,22 +152,23 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
         second_round: secondRound,
         radius_m: surge.radius_m,
         surge: { level: surge.level, ratio: surge.ratio, explanation: surge.explanation },
-        ...(batch ? { batch: { extra_m: batch.extra_m, detour_m: batch.detour_m, pickup_gap_m: batch.pickup_gap_m, max_delay_min: batch.max_delay_min, reason: batch.reason } } : {}),
+        tier: batch ? (batch.compatible ? 'batch_compatible' : 'capacity_fallback') : 'idle',
+        ...(batch ? { batch: { compatible: batch.compatible, extra_m: batch.extra_m, detour_m: batch.detour_m, pickup_gap_m: batch.pickup_gap_m, max_delay_min: batch.max_delay_min, reason: batch.reason } } : {}),
       };
       const offer = (await tx.query(
         `insert into dispatch_offers(order_id, rider_id, distance_m, is_batch, attempt, decision, expires_at)
          values ($1,$2,$3,$4,$5,$6, clock_timestamp() + make_interval(secs => $7))
          returning id, expires_at`,
-        [o.id, c.id, c.distance_m, !!batch, o.dispatch_attempts + 1, JSON.stringify(decision), config.OFFER_TTL_SECONDS],
+        [o.id, c.id, c.distance_m, !!batch?.compatible, o.dispatch_attempts + 1, JSON.stringify(decision), config.OFFER_TTL_SECONDS],
       )).rows[0];
       await tx.query(`update orders set dispatch_attempts = dispatch_attempts + 1, next_dispatch_at = null where id=$1`, [o.id]);
       await tx.query(`insert into dispatch_events(order_id, rider_id, offer_id, type, details) values ($1,$2,$3,'offer_created',$4)`, [o.id, c.id, offer.id, JSON.stringify(decision)]);
       await emit(tx, {
         type: 'offer.created', order_id: o.id, rider_id: c.id, customer_id: o.customer_id, restaurant_id: o.restaurant_id,
-        data: { offer_id: offer.id, expires_at: offer.expires_at, distance_m: c.distance_m, batch: !!batch, surge_level: surge.level },
+        data: { offer_id: offer.id, expires_at: offer.expires_at, distance_m: c.distance_m, batch: !!batch?.compatible, surge_level: surge.level },
       });
       offersTotal.inc({ outcome: 'created' });
-      return { result: 'offered', offer_id: offer.id, rider_id: c.id, distance_m: c.distance_m, batch: !!batch };
+      return { result: 'offered', offer_id: offer.id, rider_id: c.id, distance_m: c.distance_m, batch: !!batch?.compatible };
     }
 
     // Nobody available: stay READY/unassigned and back off (capped exponential).
@@ -176,7 +181,7 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
     // Log the first few and then every 10th miss to keep the audit trail bounded.
     if (o.dispatch_attempts < 3 || o.dispatch_attempts % 10 === 0) {
       await tx.query(`insert into dispatch_events(order_id, type, details) values ($1,'no_rider',$2)`, [o.id, JSON.stringify({
-        candidates_in_radius: candidates.length, eligible: eligible.length, radius_m: surge.radius_m, surge_level: surge.level, retry_in_ms: delay,
+        candidates_in_radius: candidates.length, preferred: preferred.length, fallback: fallback.length, radius_m: surge.radius_m, surge_level: surge.level, retry_in_ms: delay,
       })]);
     }
     return { result: 'no_rider', next_attempt_in_ms: delay, radius_m: surge.radius_m };

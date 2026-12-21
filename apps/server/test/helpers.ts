@@ -1,0 +1,99 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../src/api/app';
+import { pool } from '../src/db/pool';
+import { dispatchOrder } from '../src/modules/dispatch/engine';
+
+let app: FastifyInstance | undefined;
+export async function getApp() {
+  if (!app) { app = await buildApp(); await app.ready(); }
+  return app;
+}
+
+export type Res = { status: number; body: any; headers: Record<string, any> };
+export async function api(method: string, url: string, o: { token?: string; body?: unknown; raw?: string; headers?: Record<string, string> } = {}): Promise<Res> {
+  const a = await getApp();
+  const payload = o.raw ?? (o.body === undefined ? undefined : JSON.stringify(o.body));
+  const r = await a.inject({
+    method: method as any, url,
+    headers: { ...(payload !== undefined ? { 'content-type': 'application/json' } : {}), ...(o.token ? { authorization: `Bearer ${o.token}` } : {}), ...o.headers },
+    payload,
+  });
+  let body: any = r.body;
+  try { body = JSON.parse(r.body); } catch { /* text */ }
+  return { status: r.statusCode, body, headers: r.headers as any };
+}
+
+export const near = { lat: 12.9716, lng: 77.5946 };
+
+export async function actors(o: { riders?: number; restaurants?: number; customers?: number; capacity?: number; radius_m?: number; near?: { lat: number; lng: number } } = {}) {
+  const r = await api('POST', '/api/eval/actors', { body: { riders: o.riders ?? 0, restaurants: o.restaurants ?? 1, customers: o.customers ?? 1, near: o.near ?? near, rider_capacity: o.capacity ?? 2, radius_m: o.radius_m ?? 1500 } });
+  if (r.status !== 201) throw new Error(`actors: ${r.status} ${JSON.stringify(r.body)}`);
+  return r.body as { riders: Array<{ id: string; token: string; capacity: number }>; restaurants: Array<{ id: string; token: string }>; customers: Array<{ id: string; token: string }> };
+}
+
+export const SECRET = 'whsec_aiopen_r2_test';
+export function signed(body: object | string, o: { t?: number; secret?: string } = {}) {
+  const raw = typeof body === 'string' ? body : JSON.stringify(body);
+  const t = o.t ?? Math.floor(Date.now() / 1000);
+  const mac = createHmac('sha256', o.secret ?? SECRET).update(`${t}.${raw}`).digest('hex');
+  return { raw, header: `t=${t},v1=${mac}` };
+}
+
+export async function pay(orderId: string, amount: number, eventId = `evt_${randomUUID()}`) {
+  const s = signed({ id: eventId, type: 'payment.succeeded', data: { order_id: orderId, amount } });
+  return api('POST', '/api/payments/webhook', { raw: s.raw, headers: { 'x-signature': s.header } });
+}
+
+export async function placeOrder(customerToken: string, restaurantId: string, extra: Record<string, unknown> = {}) {
+  const r = await api('POST', '/api/orders', { token: customerToken, body: { restaurant_id: restaurantId, ...extra }, headers: { 'idempotency-key': randomUUID() } });
+  if (r.status !== 201) throw new Error(`order: ${r.status} ${JSON.stringify(r.body)}`);
+  return r.body;
+}
+
+/** Customer places + pays, restaurant accepts + marks READY. Returns the order. */
+export async function readyOrder(customer: { token: string }, restaurant: { id: string; token: string }, extra: Record<string, unknown> = {}) {
+  const o = await placeOrder(customer.token, restaurant.id, extra);
+  expectStatus(await pay(o.id, o.total), 200);
+  expectStatus(await api('POST', `/api/orders/${o.id}/status`, { token: restaurant.token, body: { status: 'ACCEPTED' } }), 200);
+  expectStatus(await api('POST', `/api/orders/${o.id}/status`, { token: restaurant.token, body: { status: 'READY' } }), 200);
+  return o;
+}
+
+export function expectStatus(r: Res, status: number) {
+  if (r.status !== status) throw new Error(`expected ${status}, got ${r.status}: ${JSON.stringify(r.body)}`);
+  return r;
+}
+
+/** Run dispatch directly (what the worker does) and return the result. */
+export const dispatch = (orderId: string) => dispatchOrder(orderId, 'test');
+
+export async function riderLoad(riderId: string) {
+  return (await pool.query(`select load from riders where id=$1`, [riderId])).rows[0].load as number;
+}
+
+/** Make a pending offer look old enough to have expired (respecting the created<expires check). */
+export async function backdateOffer(offerId: string, secondsAgo = 1) {
+  await pool.query(`update dispatch_offers set created_at = clock_timestamp() - make_interval(secs => $2 + 31), expires_at = clock_timestamp() - make_interval(secs => $2) where id=$1`, [offerId, secondsAgo]);
+}
+
+export async function invariantsOk() {
+  const { runInvariants } = await import('../src/modules/ops/invariants');
+  const r = await runInvariants();
+  const bad = r.results.filter((x) => x.violations > 0);
+  if (bad.length) throw new Error(`invariant violations: ${JSON.stringify(bad)}`);
+  return true;
+}
+
+/** Isolate riders: take every other rider offline so tests control who is eligible. */
+export async function onlyTheseRidersOnline(ids: string[]) {
+  await pool.query(`update riders set status='OFFLINE' where not (id = any($1::uuid[]))`, [ids]);
+  await pool.query(`update riders set status='ONLINE' where id = any($1::uuid[])`, [ids]);
+}
+
+/** Each test gets its own neighbourhood (~25 km apart) so riders from other tests are never candidates. */
+let centerSeq = 0;
+export function uniqueCenter() {
+  centerSeq++;
+  return { lat: 8 + (centerSeq % 40) * 0.25, lng: 70 + Math.floor(centerSeq / 40) * 0.3 + (process.pid % 7) * 0.01 };
+}
