@@ -54,8 +54,12 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.get('/api/auth/me', { preHandler: authenticate, schema: doc({ tags: ['Auth'], summary: 'Current authenticated actor' }) }, async (req) => {
     const a = actorOf(req);
-    const u = await one(`select id, role, name, email, tag from users where id=$1`, [a.id], pool);
+    const u = await one(
+      `select u.id, u.role, u.name, u.email, u.tag, c.address,
+              ST_Y(c.location::geometry) lat, ST_X(c.location::geometry) lng
+         from users u left join customers c on c.id=u.id where u.id=$1`, [a.id], pool);
     if (!u) throw new AppError(401, 'UNAUTHORIZED', 'Account no longer exists.');
-    return { user: u };
+    const { lat, lng, address, ...user } = u;
+    return { user: { ...user, ...(u.role === 'CUSTOMER' ? { address, location: lat != null ? { lat, lng } : null } : {}) } };
   });
 }

@@ -52,13 +52,13 @@ mkdirSync(outDir, { recursive: true });
 const out = join(outDir, `sim-${preset}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
 writeFileSync(out, JSON.stringify({ ...res, finished_at: new Date().toISOString(), wall_s: Math.round((Date.now() - t) / 1000) }, null, 2));
 
-const ok = m.double_assignments === 0 && m.capacity_violations === 0 && m.duplicate_accept_extra_success === 0 && m.late_accept_rejected === m.late_accept_probes && (m.invariants?.ok ?? true);
+const ok = m.double_assignments === 0 && m.capacity_violations === 0 && m.duplicate_accept_extra_success === 0 && m.late_accept_rejected === m.late_accept_probes && m.webhook_probes_rejected === m.webhook_probes && (m.invariants?.ok ?? true);
 console.log('\n================ RESULT ================');
 console.table({
   'orders created': m.orders_created, 'payments verified': m.payments_verified, 'orders READY (eligible for dispatch)': m.orders_ready,
   'orders assigned': m.orders_assigned, 'orders delivered': m.orders_delivered, 'still waiting for capacity': m.waiting_for_capacity,
   'offers seen / accepted / ignored / rejected': `${m.offers_seen} / ${m.offers_accepted} / ${m.offers_ignored} / ${m.offers_rejected}`,
-  'accept 409s (races/expired)': m.accept_conflicts, 'late accepts rejected': `${m.late_accept_rejected}/${m.late_accept_probes}`,
+  'accept 409s (races/expired)': m.accept_conflicts, 'late accepts rejected': `${m.late_accept_rejected}/${m.late_accept_probes}`, 'webhook probes rejected': `${m.webhook_probes_rejected}/${m.webhook_probes}`,
   'duplicate parallel accepts -> extra successes': `${m.duplicate_accept_probes} -> ${m.duplicate_accept_extra_success}`,
   'DOUBLE ASSIGNMENTS': m.double_assignments, 'CAPACITY VIOLATIONS': m.capacity_violations, 'max orders held by one rider': m.max_rider_concurrent,
   'batched assignments': m.batched_assignments, 'location pings (errors)': `${m.location_pings} (${m.location_ping_errors})`,

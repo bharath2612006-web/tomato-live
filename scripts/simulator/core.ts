@@ -31,6 +31,7 @@ export type SimConfig = {
   adminToken?: string;
   lateAcceptProbe: boolean;      // try to accept some offers after they expire (must 409)
   duplicateAcceptProbe: boolean; // fire parallel duplicate accepts (must yield exactly one assignment)
+  paymentSecurityProbe: boolean; // forged / stale / tampered / replayed / second-event webhooks (all must be rejected)
   graceSec: number;              // keep running after arrivals end, until all settle or this elapses
   actorsProvider?: (n: { riders: number; restaurants: number; customers: number; near: { lat: number; lng: number }; rider_capacity: number }) => Promise<Actors>;
 };
@@ -47,14 +48,14 @@ export const PRESETS: Record<string, Partial<SimConfig> & { label: string; descr
   timeout: { label: 'Offer timeout', description: 'Riders ignore 40% of offers (30 s expiry, then next rider)', riders: 30, restaurants: 6, customers: 60, orders: 60, durationSec: 60, acceptProbability: 0.6, lateAcceptProbe: true },
   concurrency: { label: 'Concurrency stress', description: 'Parallel duplicate accepts and late accepts on every offer', riders: 60, restaurants: 8, customers: 150, orders: 200, durationSec: 60, duplicateAcceptProbe: true, lateAcceptProbe: true },
   batching: { label: 'Batching demonstration', description: 'Few riders, clustered restaurants and customers', riders: 8, restaurants: 2, customers: 30, orders: 30, durationSec: 40, radiusM: 900, riderSpeedMps: 25 },
-  payments: { label: 'Payment security', description: '20% failed payments; forged/stale/replayed webhook probes', riders: 10, restaurants: 3, customers: 20, orders: 20, durationSec: 30, paymentSuccessProbability: 0.8 },
+  payments: { label: 'Payment security', description: '20% failed payments; forged, stale, tampered and replayed webhooks on every 2nd order', riders: 10, restaurants: 3, customers: 20, orders: 20, durationSec: 30, paymentSuccessProbability: 0.8, paymentSecurityProbe: true },
 };
 
 export const DEFAULTS: Omit<SimConfig, 'apiUrl' | 'webhookSecret'> = {
   riders: 100, restaurants: 10, customers: 200, orders: 300, durationSec: 120, riderCapacity: 2,
   riderSpeedMps: 45, pingIntervalSec: 5, acceptProbability: 0.95, rejectProbability: 0.02, paymentSuccessProbability: 1,
   prepSeconds: [3, 8], riderOfflineProbability: 0, center: { lat: 12.9716, lng: 77.5946 }, radiusM: 3000, seed: 42,
-  lateAcceptProbe: false, duplicateAcceptProbe: false, graceSec: 240,
+  lateAcceptProbe: false, duplicateAcceptProbe: false, paymentSecurityProbe: false, graceSec: 240,
 };
 
 // --- utilities ---------------------------------------------------------------
@@ -106,6 +107,8 @@ function emptyMetrics() {
     late_accept_rejected: 0,      // must equal probes
     duplicate_accept_probes: 0,
     duplicate_accept_extra_success: 0, // must be 0
+    webhook_probes: 0,
+    webhook_probes_rejected: 0,   // must equal webhook_probes
     orders_assigned: 0,
     orders_picked_up: 0,
     orders_delivered: 0,
@@ -315,8 +318,27 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     const paid = rnd() < cfg.paymentSuccessProbability;
     const raw = JSON.stringify({ id: `evt_${randomUUID()}`, type: paid ? 'payment.succeeded' : 'payment.failed', data: { order_id: o.id, amount: o.total } });
     const t = Math.floor(Date.now() / 1000);
-    const sig = `t=${t},v1=${createHmac('sha256', cfg.webhookSecret).update(`${t}.${raw}`).digest('hex')}`;
+    const signWith = (secret: string, ts: number, body: string) => `t=${ts},v1=${createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')}`;
+    const sig = signWith(cfg.webhookSecret, t, raw);
+    const probing = cfg.paymentSecurityProbe && paid && i % 2 === 0;
+    const probe = async (label: string, body: string, signature: string, expect: number[]) => {
+      m.webhook_probes++;
+      const r = await http('POST', '/api/payments/webhook', undefined, body, { 'x-signature': signature });
+      if (expect.includes(r.status)) m.webhook_probes_rejected++;
+      else if (m.errors.length < 20) m.errors.push(`webhook probe "${label}" returned ${r.status}`);
+    };
+    if (probing) {
+      // Before the genuine event: none of these may mark the order paid.
+      await probe('forged', raw, signWith('whsec_wrong_secret', t, raw), [401]);
+      await probe('stale', raw, signWith(cfg.webhookSecret, t - 600, raw), [401]);
+      await probe('tampered amount', raw.replace(`"amount":${o.total}`, `"amount":${o.total - 1}`), sig, [401]);
+    }
     const w = await http('POST', '/api/payments/webhook', undefined, raw, { 'x-signature': sig });
+    if (probing && w.status === 200) {
+      await probe('replay', raw, sig, [409]);
+      const second = JSON.stringify({ id: `evt_${randomUUID()}`, type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
+      await probe('second event for paid order', second, signWith(cfg.webhookSecret, Math.floor(Date.now() / 1000), second), [409]);
+    }
     if (!paid || w.status !== 200) {
       m.payments_failed++;
       const cx = await http('POST', `/api/orders/${o.id}/status`, customer.token, { status: 'CANCELLED', reason: 'payment failed' });
