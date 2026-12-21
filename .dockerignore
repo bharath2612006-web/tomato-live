@@ -1,0 +1,9 @@
+**/node_modules
+**/.next
+**/dist
+**/tsconfig.tsbuildinfo
+.git
+.env
+reports
+apps/web/public/vendor
+**/.DS_Store

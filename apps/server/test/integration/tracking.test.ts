@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { api, actors, dispatch, expectStatus, getApp, readyOrder, uniqueCenter } from '../helpers';
+import { api, actors, dispatch, expectStatus, getApp, pay, placeOrder, readyOrder, uniqueCenter } from '../helpers';
 import { drainOutbox } from '../../src/worker/relay';
 
 let base = '';
@@ -57,6 +57,26 @@ describe('live tracking over SSE', () => {
     const o = await readyOrder(a.customers[0]!, a.restaurants[0]!);
     expect((await fetch(`${base}/api/orders/${o.id}/track`)).status).toBe(401);
     expect((await fetch(`${base}/api/orders/${o.id}/track`, { headers: { authorization: `Bearer ${a.customers[1]!.token}` } })).status).toBe(404);
+  });
+
+  it('pushes a fresh ETA on every stage change, without waiting for a rider ping', async () => {
+    const a = await actors({ riders: 0, near: uniqueCenter() });
+    const [c] = a.customers, [r] = a.restaurants;
+    const o = await placeOrder(c!.token, r!.id);
+    await pay(o.id, o.total);
+    await drainOutbox();
+    const s = subscribe(`/api/orders/${o.id}/track`, c!.token);
+    const snap = await s.waitFor((e) => e.event === 'snapshot');
+    const before = snap.data.eta.stage;
+    expectStatus(await api('POST', `/api/orders/${o.id}/status`, { token: r!.token, body: { status: 'ACCEPTED' } }), 200);
+    await drainOutbox();
+    const prep = await s.waitFor((e) => e.event === 'eta_updated' && e.data.stage === 'PREPARING');
+    expect(prep.data.stage).not.toBe(before);
+    expect(prep.data.eta_minutes).toBeGreaterThan(0);
+    expectStatus(await api('POST', `/api/orders/${o.id}/status`, { token: r!.token, body: { status: 'READY' } }), 200);
+    await drainOutbox();
+    await s.waitFor((e) => e.event === 'eta_updated' && e.data.stage === 'FINDING_RIDER');
+    await s.close();
   });
 
   it('streams snapshot, assignment, live rider location with ETA, and delivery; then closes', async () => {

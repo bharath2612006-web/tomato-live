@@ -60,10 +60,17 @@ export default function RiderApp() {
   const p = profile.data;
 
   // Initial position: last stored fix, else city centre.
+  // Restore the server's availability once, on first load only: re-applying it on
+  // every refetch could undo a toggle the rider just made.
+  const restored = useRef(false);
   useEffect(() => {
-    if (p && !posRef.current) setPos(p.location ? { lat: p.location.lat, lng: p.location.lng } : BENGALURU);
-    if (p && p.availability === "ONLINE" && p.online && !online) setOnline(true);
-  }, [p]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!p) return;
+    if (!posRef.current) setPos(p.location ? { lat: p.location.lat, lng: p.location.lng } : BENGALURU);
+    if (!restored.current) {
+      restored.current = true;
+      if (p.availability === "ONLINE" && p.online) setOnline(true);
+    }
+  }, [p]);
 
   const fetchOffers = useCallback(async () => {
     try {
@@ -220,7 +227,7 @@ export default function RiderApp() {
                 {online ? (lastPing ? `${lastPing.ok ? "Location sent" : `Ping failed (${lastPing.note})`} ${ago(new Date(lastPing.at).toISOString(), now)}` : "Sending first location…") : "Go online to receive offers"}
               </p>
             </div>
-            {busy === "online" ? <Loader2 className="size-4 animate-spin" /> : <Switch checked={online} onCheckedChange={toggleOnline} aria-label={online ? "Go offline" : "Go online"} />}
+            {busy === "online" || !p ? <Loader2 className="size-4 animate-spin" aria-label="Loading availability" /> : <Switch checked={online} onCheckedChange={toggleOnline} aria-label={online ? "Go offline" : "Go online"} />}
           </div>
 
           <div className="grid grid-cols-3 divide-x border-b text-center">
@@ -239,7 +246,7 @@ export default function RiderApp() {
               const left = Math.max(0, (o.deadline - now) / 1000);
               const total = 30;
               return (
-                <motion.section key={o.offer_id} initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="border-b bg-info-soft/40 px-4 py-4" aria-label="Incoming offer" role="alert">
+                <motion.section key={o.offer_id} initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="border-b bg-info-soft/40 px-4 py-4" aria-label={`Incoming offer for order #${shortId(o.order_id)}`} role="alert">
                   <div className="flex items-start gap-3">
                     <div className="relative size-14 shrink-0" aria-label={`${Math.ceil(left)} seconds left`}>
                       <svg viewBox="0 0 36 36" className="size-14 -rotate-90">

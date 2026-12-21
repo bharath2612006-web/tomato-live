@@ -4,6 +4,7 @@ import { logger } from '../lib/logger';
 import { config } from '../config';
 import { enqueueDispatch, enqueueKick, expiryQueue } from '../lib/queues';
 import { CH, orderStreamKey } from '../modules/tracking/live';
+import { publishOrderEta } from '../modules/tracking/snapshot';
 import { recomputeRoute } from './routes';
 
 type Ev = { type: string; order_id?: string; customer_id?: string; restaurant_id?: string; rider_id?: string; data?: any; at: string };
@@ -28,6 +29,8 @@ function wireName(e: Ev): { order?: string; actor?: string; ops: string } {
   }
 }
 
+const STAGE_EVENTS = new Set(['payment.succeeded', 'order.status', 'order.ready', 'order.assigned']);
+
 async function publish(e: Ev) {
   const w = wireName(e);
   const data = { order_id: e.order_id, rider_id: e.rider_id, at: e.at, ...(e.data ?? {}) };
@@ -37,6 +40,8 @@ async function publish(e: Ev) {
     const id = await redis.xadd(key, 'MAXLEN', '~', '200', '*', 'event', w.order, 'data', JSON.stringify(data));
     await redis.expire(key, 24 * 3600);
     await redis.publish(CH.order(e.order_id), JSON.stringify({ id, event: w.order, data }));
+    // Stage changed: give the customer a fresh ETA now (best effort; pings refresh it too).
+    if (STAGE_EVENTS.has(e.type)) await publishOrderEta(e.order_id).catch((err) => logger.warn({ err: err.message, order_id: e.order_id }, 'eta publish failed'));
   }
   if (w.actor) {
     const audience = new Set<string>();

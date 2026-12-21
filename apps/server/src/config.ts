@@ -6,7 +6,7 @@ const bool = (def: boolean) =>
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().default(4100),
-  HOST: z.string().default('0.0.0.0'),
+  HOST: z.string().default('127.0.0.1'), // local-only by default; containers set HOST=0.0.0.0
   PUBLIC_API_URL: z.string().default('http://localhost:4100'),
   DATABASE_URL: z.string().default('postgres://tomato:tomato@localhost:55432/tomato'),
   DATABASE_POOL_MAX: z.coerce.number().int().default(30),

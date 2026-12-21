@@ -11,3 +11,5 @@ playwright-report
 apps/web/out
 reports/*.json
 !reports/.gitkeep
+apps/web/test-results
+apps/web/playwright-report
