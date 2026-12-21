@@ -39,7 +39,7 @@ there each one runs a single guarded `UPDATE`.
 | 6 | Capacity is released exactly once | guarded `UPDATE … WHERE status='PENDING'` / `'ACTIVE'` … `RETURNING`; `load-1` only for returned rows (`capacity.ts`) | |
 | 7 | Duplicate jobs create no duplicate offers or assignments | invariants 1 and 5 plus the order lock | BullMQ `jobId: dispatch-<orderId>` dedupe |
 | 8 | An expired offer can't be accepted even if its expiry job hasn't run | `clock_timestamp()` comparison inside the accept transaction | 1 s sweeper `expireOverdueOffers()` |
-| – | No acceptance before payment | `orders_paid_before_accept CHECK (status IN ('PLACED','CANCELLED') OR payment_status IN ('PAID','REFUNDED'))` | `decideTransition()` |
+| – | No acceptance before payment | `orders_paid_before_accept CHECK (status IN ('PLACED','CANCELLED') OR payment_status IN ('PAID','REFUNDED'))` | `checkTransition()` |
 | – | Money adds up | `orders_total_sum CHECK (total = subtotal + delivery_fee)`; integer paise | |
 
 `GET /api/ops/invariants` (`modules/ops/invariants.ts`) runs ten SQL checks that must all

@@ -1,0 +1,303 @@
+$ pnpm --filter @tomato/server simulate:eval
+$ tsx --env-file-if-exists=../../.env ../../scripts/simulator/cli.ts --preset eval
+Tomato Live simulator — preset "eval" (100 riders, 300 orders in 120 s, capacity 2) against http://localhost:4100
+[  0s] creating actors created=0 paid=0 ready=0 offers=0 assigned=0 delivered=0 waiting=0 pings=0 util=0% double=0 capViol=0 5xx/neterr=0
+[  5s] running         created=13 paid=9 ready=0 offers=0 assigned=0 delivered=0 waiting=0 pings=100 util=0% double=0 capViol=0 5xx/neterr=0
+[ 10s] running         created=25 paid=24 ready=7 offers=5 assigned=2 delivered=0 waiting=5 pings=200 util=1% double=0 capViol=0 5xx/neterr=0
+[ 15s] running         created=38 paid=36 ready=21 offers=20 assigned=17 delivered=0 waiting=4 pings=300 util=8.5% double=0 capViol=0 5xx/neterr=0
+[ 20s] running         created=50 paid=48 ready=34 offers=32 assigned=29 delivered=0 waiting=5 pings=400 util=14.5% double=0 capViol=0 5xx/neterr=0
+[ 25s] running         created=63 paid=61 ready=47 offers=45 assigned=37 delivered=0 waiting=10 pings=500 util=18.5% double=0 capViol=0 5xx/neterr=0
+[ 30s] running         created=75 paid=74 ready=57 offers=57 assigned=50 delivered=0 waiting=7 pings=600 util=25% double=0 capViol=0 5xx/neterr=0
+[ 35s] running         created=88 paid=86 ready=71 offers=71 assigned=63 delivered=0 waiting=8 pings=700 util=31.5% double=0 capViol=0 5xx/neterr=0
+[ 40s] running         created=100 paid=99 ready=85 offers=87 assigned=72 delivered=1 waiting=13 pings=800 util=35.5% double=0 capViol=0 5xx/neterr=0
+[ 45s] running         created=113 paid=112 ready=93 offers=96 assigned=85 delivered=2 waiting=8 pings=900 util=41.5% double=0 capViol=0 5xx/neterr=0
+[ 51s] running         created=128 paid=127 ready=111 offers=116 assigned=100 delivered=4 waiting=11 pings=1051 util=48% double=0 capViol=0 5xx/neterr=0
+[ 56s] running         created=140 paid=138 ready=122 offers=128 assigned=112 delivered=6 waiting=10 pings=1151 util=53% double=0 capViol=0 5xx/neterr=0
+[ 61s] running         created=153 paid=151 ready=136 offers=144 assigned=126 delivered=9 waiting=10 pings=1251 util=58.5% double=0 capViol=0 5xx/neterr=0
+[ 66s] running         created=165 paid=164 ready=150 offers=156 assigned=137 delivered=10 waiting=13 pings=1351 util=63.5% double=0 capViol=0 5xx/neterr=0
+[ 71s] running         created=178 paid=176 ready=162 offers=172 assigned=148 delivered=12 waiting=14 pings=1451 util=68% double=0 capViol=0 5xx/neterr=0
+[ 76s] running         created=190 paid=189 ready=173 offers=184 assigned=163 delivered=17 waiting=10 pings=1548 util=73% double=0 capViol=0 5xx/neterr=0
+[ 81s] running         created=203 paid=201 ready=188 offers=203 assigned=180 delivered=17 waiting=8 pings=1648 util=81.5% double=0 capViol=0 5xx/neterr=0
+[ 86s] running         created=215 paid=214 ready=197 offers=212 assigned=189 delivered=20 waiting=8 pings=1748 util=84.5% double=0 capViol=0 5xx/neterr=0
+[ 92s] running         created=230 paid=229 ready=213 offers=228 assigned=204 delivered=29 waiting=9 pings=1900 util=87.5% double=0 capViol=0 5xx/neterr=0
+[ 97s] running         created=242 paid=241 ready=227 offers=247 assigned=220 delivered=34 waiting=7 pings=2000 util=93% double=0 capViol=0 5xx/neterr=0
+[102s] running         created=255 paid=254 ready=240 offers=257 assigned=229 delivered=38 waiting=11 pings=2100 util=95.5% double=0 capViol=0 5xx/neterr=0
+[107s] running         created=267 paid=267 ready=249 offers=261 assigned=232 delivered=41 waiting=17 pings=2200 util=95.5% double=0 capViol=0 5xx/neterr=0
+[112s] running         created=280 paid=278 ready=264 offers=264 assigned=236 delivered=44 waiting=28 pings=2300 util=96% double=0 capViol=0 5xx/neterr=0
+[117s] running         created=292 paid=291 ready=275 offers=269 assigned=239 delivered=51 waiting=36 pings=2400 util=94% double=0 capViol=0 5xx/neterr=0
+[122s] running         created=300 paid=300 ready=290 offers=275 assigned=245 delivered=58 waiting=45 pings=2500 util=93.5% double=0 capViol=0 5xx/neterr=0
+[127s] running         created=300 paid=300 ready=298 offers=286 assigned=254 delivered=64 waiting=44 pings=2600 util=95% double=0 capViol=0 5xx/neterr=0
+[128s] settling        created=300 paid=300 ready=300 offers=290 assigned=258 delivered=64 waiting=42 pings=2600 util=97% double=0 capViol=0 5xx/neterr=0
+[129s] settling        created=300 paid=300 ready=300 offers=290 assigned=260 delivered=64 waiting=40 pings=2600 util=98% double=0 capViol=0 5xx/neterr=0
+[130s] settling        created=300 paid=300 ready=300 offers=290 assigned=260 delivered=64 waiting=40 pings=2600 util=98% double=0 capViol=0 5xx/neterr=0
+[131s] settling        created=300 paid=300 ready=300 offers=290 assigned=260 delivered=68 waiting=40 pings=2631 util=96% double=0 capViol=0 5xx/neterr=0
+[132s] settling        created=300 paid=300 ready=300 offers=296 assigned=260 delivered=77 waiting=40 pings=2700 util=91.5% double=0 capViol=0 5xx/neterr=0
+[133s] settling        created=300 paid=300 ready=300 offers=305 assigned=267 delivered=77 waiting=33 pings=2700 util=95% double=0 capViol=0 5xx/neterr=0
+[134s] settling        created=300 paid=300 ready=300 offers=305 assigned=275 delivered=77 waiting=25 pings=2700 util=99% double=0 capViol=0 5xx/neterr=0
+[135s] settling        created=300 paid=300 ready=300 offers=305 assigned=275 delivered=77 waiting=25 pings=2700 util=99% double=0 capViol=0 5xx/neterr=0
+[136s] settling        created=300 paid=300 ready=300 offers=305 assigned=275 delivered=78 waiting=25 pings=2731 util=98.5% double=0 capViol=0 5xx/neterr=0
+[137s] settling        created=300 paid=300 ready=300 offers=306 assigned=275 delivered=78 waiting=25 pings=2800 util=98.5% double=0 capViol=0 5xx/neterr=0
+[138s] settling        created=300 paid=300 ready=300 offers=306 assigned=276 delivered=78 waiting=24 pings=2800 util=99% double=0 capViol=0 5xx/neterr=0
+[139s] settling        created=300 paid=300 ready=300 offers=306 assigned=276 delivered=78 waiting=24 pings=2800 util=99% double=0 capViol=0 5xx/neterr=0
+[140s] settling        created=300 paid=300 ready=300 offers=306 assigned=276 delivered=78 waiting=24 pings=2800 util=99% double=0 capViol=0 5xx/neterr=0
+[141s] settling        created=300 paid=300 ready=300 offers=306 assigned=276 delivered=81 waiting=24 pings=2831 util=97.5% double=0 capViol=0 5xx/neterr=0
+[142s] settling        created=300 paid=300 ready=300 offers=309 assigned=276 delivered=85 waiting=24 pings=2900 util=95.5% double=0 capViol=0 5xx/neterr=0
+[143s] settling        created=300 paid=300 ready=300 offers=313 assigned=279 delivered=85 waiting=21 pings=2900 util=97% double=0 capViol=0 5xx/neterr=0
+[144s] settling        created=300 paid=300 ready=300 offers=313 assigned=282 delivered=85 waiting=18 pings=2900 util=98.5% double=0 capViol=0 5xx/neterr=0
+[145s] settling        created=300 paid=300 ready=300 offers=313 assigned=282 delivered=85 waiting=18 pings=2900 util=98.5% double=0 capViol=0 5xx/neterr=0
+[146s] settling        created=300 paid=300 ready=300 offers=313 assigned=282 delivered=88 waiting=18 pings=2931 util=97% double=0 capViol=0 5xx/neterr=0
+[147s] settling        created=300 paid=300 ready=300 offers=319 assigned=283 delivered=90 waiting=17 pings=3000 util=96.5% double=0 capViol=0 5xx/neterr=0
+[148s] settling        created=300 paid=300 ready=300 offers=321 assigned=286 delivered=90 waiting=14 pings=3000 util=98% double=0 capViol=0 5xx/neterr=0
+[149s] settling        created=300 paid=300 ready=300 offers=321 assigned=289 delivered=90 waiting=11 pings=3000 util=99.5% double=0 capViol=0 5xx/neterr=0
+[150s] settling        created=300 paid=300 ready=300 offers=321 assigned=289 delivered=90 waiting=11 pings=3000 util=99.5% double=0 capViol=0 5xx/neterr=0
+[151s] settling        created=300 paid=300 ready=300 offers=322 assigned=289 delivered=93 waiting=11 pings=3031 util=98% double=0 capViol=0 5xx/neterr=0
+[152s] settling        created=300 paid=300 ready=300 offers=325 assigned=289 delivered=95 waiting=11 pings=3100 util=97% double=0 capViol=0 5xx/neterr=0
+[153s] settling        created=300 paid=300 ready=300 offers=327 assigned=292 delivered=95 waiting=8 pings=3100 util=98.5% double=0 capViol=0 5xx/neterr=0
+[154s] settling        created=300 paid=300 ready=300 offers=327 assigned=295 delivered=95 waiting=5 pings=3100 util=100% double=0 capViol=0 5xx/neterr=0
+[155s] settling        created=300 paid=300 ready=300 offers=327 assigned=295 delivered=95 waiting=5 pings=3100 util=100% double=0 capViol=0 5xx/neterr=0
+[156s] settling        created=300 paid=300 ready=300 offers=327 assigned=295 delivered=97 waiting=5 pings=3131 util=99% double=0 capViol=0 5xx/neterr=0
+[157s] settling        created=300 paid=300 ready=300 offers=329 assigned=295 delivered=100 waiting=5 pings=3200 util=97.5% double=0 capViol=0 5xx/neterr=0
+[158s] settling        created=300 paid=300 ready=300 offers=332 assigned=296 delivered=100 waiting=4 pings=3200 util=98% double=0 capViol=0 5xx/neterr=0
+[159s] settling        created=300 paid=300 ready=300 offers=332 assigned=299 delivered=100 waiting=1 pings=3200 util=99.5% double=0 capViol=0 5xx/neterr=0
+[160s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=100 waiting=0 pings=3200 util=100% double=0 capViol=0 5xx/neterr=0
+[161s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=101 waiting=0 pings=3227 util=99.5% double=0 capViol=0 5xx/neterr=0
+[162s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=104 waiting=0 pings=3300 util=98% double=0 capViol=0 5xx/neterr=0
+[163s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=104 waiting=0 pings=3300 util=98% double=0 capViol=0 5xx/neterr=0
+[164s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=104 waiting=0 pings=3300 util=98% double=0 capViol=0 5xx/neterr=0
+[165s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=104 waiting=0 pings=3300 util=98% double=0 capViol=0 5xx/neterr=0
+[166s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=106 waiting=0 pings=3327 util=97% double=0 capViol=0 5xx/neterr=0
+[167s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=110 waiting=0 pings=3400 util=95% double=0 capViol=0 5xx/neterr=0
+[168s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=110 waiting=0 pings=3400 util=95% double=0 capViol=0 5xx/neterr=0
+[169s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=110 waiting=0 pings=3400 util=95% double=0 capViol=0 5xx/neterr=0
+[170s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=110 waiting=0 pings=3400 util=95% double=0 capViol=0 5xx/neterr=0
+[171s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=113 waiting=0 pings=3425 util=93.5% double=0 capViol=0 5xx/neterr=0
+[172s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=124 waiting=0 pings=3500 util=88% double=0 capViol=0 5xx/neterr=0
+[173s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=124 waiting=0 pings=3500 util=88% double=0 capViol=0 5xx/neterr=0
+[174s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=124 waiting=0 pings=3500 util=88% double=0 capViol=0 5xx/neterr=0
+[175s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=124 waiting=0 pings=3500 util=88% double=0 capViol=0 5xx/neterr=0
+[176s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=126 waiting=0 pings=3524 util=87% double=0 capViol=0 5xx/neterr=0
+[177s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=129 waiting=0 pings=3600 util=85.5% double=0 capViol=0 5xx/neterr=0
+[178s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=129 waiting=0 pings=3600 util=85.5% double=0 capViol=0 5xx/neterr=0
+[179s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=129 waiting=0 pings=3600 util=85.5% double=0 capViol=0 5xx/neterr=0
+[180s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=129 waiting=0 pings=3600 util=85.5% double=0 capViol=0 5xx/neterr=0
+[181s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=130 waiting=0 pings=3622 util=85% double=0 capViol=0 5xx/neterr=0
+[182s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=136 waiting=0 pings=3700 util=82% double=0 capViol=0 5xx/neterr=0
+[183s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=136 waiting=0 pings=3700 util=82% double=0 capViol=0 5xx/neterr=0
+[184s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=136 waiting=0 pings=3700 util=82% double=0 capViol=0 5xx/neterr=0
+[185s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=136 waiting=0 pings=3700 util=82% double=0 capViol=0 5xx/neterr=0
+[186s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=136 waiting=0 pings=3722 util=82% double=0 capViol=0 5xx/neterr=0
+[187s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=144 waiting=0 pings=3800 util=78% double=0 capViol=0 5xx/neterr=0
+[188s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=144 waiting=0 pings=3800 util=78% double=0 capViol=0 5xx/neterr=0
+[189s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=144 waiting=0 pings=3800 util=78% double=0 capViol=0 5xx/neterr=0
+[190s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=144 waiting=0 pings=3800 util=78% double=0 capViol=0 5xx/neterr=0
+[191s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=144 waiting=0 pings=3822 util=78% double=0 capViol=0 5xx/neterr=0
+[192s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=151 waiting=0 pings=3900 util=74.5% double=0 capViol=0 5xx/neterr=0
+[193s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=151 waiting=0 pings=3900 util=74.5% double=0 capViol=0 5xx/neterr=0
+[194s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=151 waiting=0 pings=3900 util=74.5% double=0 capViol=0 5xx/neterr=0
+[195s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=151 waiting=0 pings=3900 util=74.5% double=0 capViol=0 5xx/neterr=0
+[196s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=151 waiting=0 pings=3915 util=74.5% double=0 capViol=0 5xx/neterr=0
+[197s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=158 waiting=0 pings=4000 util=71% double=0 capViol=0 5xx/neterr=0
+[198s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=158 waiting=0 pings=4000 util=71% double=0 capViol=0 5xx/neterr=0
+[199s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=158 waiting=0 pings=4000 util=71% double=0 capViol=0 5xx/neterr=0
+[200s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=158 waiting=0 pings=4000 util=71% double=0 capViol=0 5xx/neterr=0
+[201s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=159 waiting=0 pings=4015 util=70.5% double=0 capViol=0 5xx/neterr=0
+[202s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=167 waiting=0 pings=4100 util=66.5% double=0 capViol=0 5xx/neterr=0
+[203s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=167 waiting=0 pings=4100 util=66.5% double=0 capViol=0 5xx/neterr=0
+[204s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=167 waiting=0 pings=4100 util=66.5% double=0 capViol=0 5xx/neterr=0
+[205s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=167 waiting=0 pings=4100 util=66.5% double=0 capViol=0 5xx/neterr=0
+[206s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=169 waiting=0 pings=4115 util=65.5% double=0 capViol=0 5xx/neterr=0
+[207s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=175 waiting=0 pings=4195 util=62.5% double=0 capViol=0 5xx/neterr=0
+[208s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=175 waiting=0 pings=4200 util=62.5% double=0 capViol=0 5xx/neterr=0
+[209s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=175 waiting=0 pings=4200 util=62.5% double=0 capViol=0 5xx/neterr=0
+[210s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=175 waiting=0 pings=4200 util=62.5% double=0 capViol=0 5xx/neterr=0
+[211s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=175 waiting=0 pings=4214 util=62.5% double=0 capViol=0 5xx/neterr=0
+[212s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=179 waiting=0 pings=4287 util=60.5% double=0 capViol=0 5xx/neterr=0
+[213s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=179 waiting=0 pings=4300 util=60.5% double=0 capViol=0 5xx/neterr=0
+[214s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=179 waiting=0 pings=4300 util=60.5% double=0 capViol=0 5xx/neterr=0
+[215s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=179 waiting=0 pings=4300 util=60.5% double=0 capViol=0 5xx/neterr=0
+[216s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=181 waiting=0 pings=4308 util=59.5% double=0 capViol=0 5xx/neterr=0
+[217s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=186 waiting=0 pings=4383 util=57% double=0 capViol=0 5xx/neterr=0
+[218s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=187 waiting=0 pings=4400 util=56.5% double=0 capViol=0 5xx/neterr=0
+[219s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=187 waiting=0 pings=4400 util=56.5% double=0 capViol=0 5xx/neterr=0
+[220s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=187 waiting=0 pings=4400 util=56.5% double=0 capViol=0 5xx/neterr=0
+[221s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=187 waiting=0 pings=4408 util=56.5% double=0 capViol=0 5xx/neterr=0
+[222s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=195 waiting=0 pings=4483 util=52.5% double=0 capViol=0 5xx/neterr=0
+[223s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=196 waiting=0 pings=4500 util=52% double=0 capViol=0 5xx/neterr=0
+[224s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=196 waiting=0 pings=4500 util=52% double=0 capViol=0 5xx/neterr=0
+[225s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=196 waiting=0 pings=4500 util=52% double=0 capViol=0 5xx/neterr=0
+[226s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=196 waiting=0 pings=4503 util=52% double=0 capViol=0 5xx/neterr=0
+[227s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=198 waiting=0 pings=4562 util=51% double=0 capViol=0 5xx/neterr=0
+[228s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=201 waiting=0 pings=4600 util=49.5% double=0 capViol=0 5xx/neterr=0
+[229s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=201 waiting=0 pings=4600 util=49.5% double=0 capViol=0 5xx/neterr=0
+[230s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=201 waiting=0 pings=4600 util=49.5% double=0 capViol=0 5xx/neterr=0
+[231s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=201 waiting=0 pings=4603 util=49.5% double=0 capViol=0 5xx/neterr=0
+[232s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=206 waiting=0 pings=4662 util=47% double=0 capViol=0 5xx/neterr=0
+[233s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=208 waiting=0 pings=4700 util=46% double=0 capViol=0 5xx/neterr=0
+[234s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=208 waiting=0 pings=4700 util=46% double=0 capViol=0 5xx/neterr=0
+[235s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=208 waiting=0 pings=4700 util=46% double=0 capViol=0 5xx/neterr=0
+[236s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=208 waiting=0 pings=4703 util=46% double=0 capViol=0 5xx/neterr=0
+[237s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=211 waiting=0 pings=4762 util=44.5% double=0 capViol=0 5xx/neterr=0
+[238s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=213 waiting=0 pings=4800 util=43.5% double=0 capViol=0 5xx/neterr=0
+[239s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=213 waiting=0 pings=4800 util=43.5% double=0 capViol=0 5xx/neterr=0
+[240s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=213 waiting=0 pings=4800 util=43.5% double=0 capViol=0 5xx/neterr=0
+[241s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=213 waiting=0 pings=4803 util=43.5% double=0 capViol=0 5xx/neterr=0
+[242s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=216 waiting=0 pings=4862 util=42% double=0 capViol=0 5xx/neterr=0
+[243s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=216 waiting=0 pings=4900 util=42% double=0 capViol=0 5xx/neterr=0
+[244s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=216 waiting=0 pings=4900 util=42% double=0 capViol=0 5xx/neterr=0
+[245s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=216 waiting=0 pings=4900 util=42% double=0 capViol=0 5xx/neterr=0
+[246s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=217 waiting=0 pings=4903 util=41.5% double=0 capViol=0 5xx/neterr=0
+[247s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=219 waiting=0 pings=4961 util=40.5% double=0 capViol=0 5xx/neterr=0
+[248s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=219 waiting=0 pings=5000 util=40.5% double=0 capViol=0 5xx/neterr=0
+[249s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=219 waiting=0 pings=5000 util=40.5% double=0 capViol=0 5xx/neterr=0
+[250s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=219 waiting=0 pings=5000 util=40.5% double=0 capViol=0 5xx/neterr=0
+[251s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=220 waiting=0 pings=5002 util=40% double=0 capViol=0 5xx/neterr=0
+[252s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=222 waiting=0 pings=5061 util=39% double=0 capViol=0 5xx/neterr=0
+[253s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=223 waiting=0 pings=5100 util=38.5% double=0 capViol=0 5xx/neterr=0
+[254s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=223 waiting=0 pings=5100 util=38.5% double=0 capViol=0 5xx/neterr=0
+[255s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=223 waiting=0 pings=5100 util=38.5% double=0 capViol=0 5xx/neterr=0
+[256s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=224 waiting=0 pings=5101 util=38% double=0 capViol=0 5xx/neterr=0
+[257s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=227 waiting=0 pings=5161 util=36.5% double=0 capViol=0 5xx/neterr=0
+[258s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=228 waiting=0 pings=5200 util=36% double=0 capViol=0 5xx/neterr=0
+[259s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=228 waiting=0 pings=5200 util=36% double=0 capViol=0 5xx/neterr=0
+[260s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=228 waiting=0 pings=5200 util=36% double=0 capViol=0 5xx/neterr=0
+[261s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=228 waiting=0 pings=5200 util=36% double=0 capViol=0 5xx/neterr=0
+[262s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=229 waiting=0 pings=5253 util=35.5% double=0 capViol=0 5xx/neterr=0
+[263s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=230 waiting=0 pings=5300 util=35% double=0 capViol=0 5xx/neterr=0
+[264s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=230 waiting=0 pings=5300 util=35% double=0 capViol=0 5xx/neterr=0
+[265s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=230 waiting=0 pings=5300 util=35% double=0 capViol=0 5xx/neterr=0
+[266s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=230 waiting=0 pings=5300 util=35% double=0 capViol=0 5xx/neterr=0
+[267s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=232 waiting=0 pings=5340 util=34% double=0 capViol=0 5xx/neterr=0
+[268s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=233 waiting=0 pings=5400 util=33.5% double=0 capViol=0 5xx/neterr=0
+[269s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=233 waiting=0 pings=5400 util=33.5% double=0 capViol=0 5xx/neterr=0
+[270s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=233 waiting=0 pings=5400 util=33.5% double=0 capViol=0 5xx/neterr=0
+[271s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=233 waiting=0 pings=5400 util=33.5% double=0 capViol=0 5xx/neterr=0
+[272s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=234 waiting=0 pings=5434 util=33% double=0 capViol=0 5xx/neterr=0
+[273s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=235 waiting=0 pings=5500 util=32.5% double=0 capViol=0 5xx/neterr=0
+[274s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=235 waiting=0 pings=5500 util=32.5% double=0 capViol=0 5xx/neterr=0
+[275s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=235 waiting=0 pings=5500 util=32.5% double=0 capViol=0 5xx/neterr=0
+[276s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=235 waiting=0 pings=5500 util=32.5% double=0 capViol=0 5xx/neterr=0
+[277s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=236 waiting=0 pings=5534 util=32% double=0 capViol=0 5xx/neterr=0
+[278s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=238 waiting=0 pings=5600 util=31% double=0 capViol=0 5xx/neterr=0
+[279s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=238 waiting=0 pings=5600 util=31% double=0 capViol=0 5xx/neterr=0
+[280s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=238 waiting=0 pings=5600 util=31% double=0 capViol=0 5xx/neterr=0
+[281s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=238 waiting=0 pings=5600 util=31% double=0 capViol=0 5xx/neterr=0
+[282s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=240 waiting=0 pings=5633 util=30% double=0 capViol=0 5xx/neterr=0
+[283s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=245 waiting=0 pings=5700 util=27.5% double=0 capViol=0 5xx/neterr=0
+[284s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=245 waiting=0 pings=5700 util=27.5% double=0 capViol=0 5xx/neterr=0
+[285s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=245 waiting=0 pings=5700 util=27.5% double=0 capViol=0 5xx/neterr=0
+[286s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=245 waiting=0 pings=5700 util=27.5% double=0 capViol=0 5xx/neterr=0
+[287s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=246 waiting=0 pings=5733 util=27% double=0 capViol=0 5xx/neterr=0
+[288s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=249 waiting=0 pings=5795 util=25.5% double=0 capViol=0 5xx/neterr=0
+[289s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=250 waiting=0 pings=5800 util=25% double=0 capViol=0 5xx/neterr=0
+[290s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=250 waiting=0 pings=5800 util=25% double=0 capViol=0 5xx/neterr=0
+[291s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=250 waiting=0 pings=5800 util=25% double=0 capViol=0 5xx/neterr=0
+[292s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=250 waiting=0 pings=5833 util=25% double=0 capViol=0 5xx/neterr=0
+[293s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=252 waiting=0 pings=5884 util=24% double=0 capViol=0 5xx/neterr=0
+[294s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=252 waiting=0 pings=5900 util=24% double=0 capViol=0 5xx/neterr=0
+[295s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=252 waiting=0 pings=5900 util=24% double=0 capViol=0 5xx/neterr=0
+[296s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=252 waiting=0 pings=5900 util=24% double=0 capViol=0 5xx/neterr=0
+[297s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=257 waiting=0 pings=5933 util=21.5% double=0 capViol=0 5xx/neterr=0
+[298s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=260 waiting=0 pings=5984 util=20% double=0 capViol=0 5xx/neterr=0
+[299s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=260 waiting=0 pings=6000 util=20% double=0 capViol=0 5xx/neterr=0
+[300s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=260 waiting=0 pings=6000 util=20% double=0 capViol=0 5xx/neterr=0
+[301s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=260 waiting=0 pings=6000 util=20% double=0 capViol=0 5xx/neterr=0
+[302s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=262 waiting=0 pings=6033 util=19% double=0 capViol=0 5xx/neterr=0
+[303s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=264 waiting=0 pings=6083 util=18% double=0 capViol=0 5xx/neterr=0
+[304s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=264 waiting=0 pings=6100 util=18% double=0 capViol=0 5xx/neterr=0
+[305s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=264 waiting=0 pings=6100 util=18% double=0 capViol=0 5xx/neterr=0
+[306s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=264 waiting=0 pings=6100 util=18% double=0 capViol=0 5xx/neterr=0
+[307s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=264 waiting=0 pings=6121 util=18% double=0 capViol=0 5xx/neterr=0
+[308s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=266 waiting=0 pings=6167 util=17% double=0 capViol=0 5xx/neterr=0
+[309s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=266 waiting=0 pings=6200 util=17% double=0 capViol=0 5xx/neterr=0
+[310s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=266 waiting=0 pings=6200 util=17% double=0 capViol=0 5xx/neterr=0
+[311s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=266 waiting=0 pings=6200 util=17% double=0 capViol=0 5xx/neterr=0
+[312s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=266 waiting=0 pings=6212 util=17% double=0 capViol=0 5xx/neterr=0
+[313s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=267 waiting=0 pings=6262 util=16.5% double=0 capViol=0 5xx/neterr=0
+[314s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=268 waiting=0 pings=6300 util=16% double=0 capViol=0 5xx/neterr=0
+[315s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=268 waiting=0 pings=6300 util=16% double=0 capViol=0 5xx/neterr=0
+[316s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=268 waiting=0 pings=6300 util=16% double=0 capViol=0 5xx/neterr=0
+[317s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=268 waiting=0 pings=6312 util=16% double=0 capViol=0 5xx/neterr=0
+[318s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=270 waiting=0 pings=6362 util=15% double=0 capViol=0 5xx/neterr=0
+[319s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=270 waiting=0 pings=6400 util=15% double=0 capViol=0 5xx/neterr=0
+[320s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=270 waiting=0 pings=6400 util=15% double=0 capViol=0 5xx/neterr=0
+[321s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=270 waiting=0 pings=6400 util=15% double=0 capViol=0 5xx/neterr=0
+[322s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=272 waiting=0 pings=6411 util=14% double=0 capViol=0 5xx/neterr=0
+[323s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=274 waiting=0 pings=6462 util=13% double=0 capViol=0 5xx/neterr=0
+[324s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=274 waiting=0 pings=6500 util=13% double=0 capViol=0 5xx/neterr=0
+[325s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=274 waiting=0 pings=6500 util=13% double=0 capViol=0 5xx/neterr=0
+[326s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=274 waiting=0 pings=6500 util=13% double=0 capViol=0 5xx/neterr=0
+[327s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=275 waiting=0 pings=6511 util=12.5% double=0 capViol=0 5xx/neterr=0
+[328s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=277 waiting=0 pings=6562 util=11.5% double=0 capViol=0 5xx/neterr=0
+[329s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6600 util=11% double=0 capViol=0 5xx/neterr=0
+[330s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6600 util=11% double=0 capViol=0 5xx/neterr=0
+[331s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6600 util=11% double=0 capViol=0 5xx/neterr=0
+[332s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6607 util=11% double=0 capViol=0 5xx/neterr=0
+[333s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6662 util=11% double=0 capViol=0 5xx/neterr=0
+[334s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6700 util=11% double=0 capViol=0 5xx/neterr=0
+[335s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6700 util=11% double=0 capViol=0 5xx/neterr=0
+[336s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6700 util=11% double=0 capViol=0 5xx/neterr=0
+[337s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=278 waiting=0 pings=6707 util=11% double=0 capViol=0 5xx/neterr=0
+[338s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=279 waiting=0 pings=6762 util=10.5% double=0 capViol=0 5xx/neterr=0
+[339s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=279 waiting=0 pings=6800 util=10.5% double=0 capViol=0 5xx/neterr=0
+[340s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=279 waiting=0 pings=6800 util=10.5% double=0 capViol=0 5xx/neterr=0
+[341s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=279 waiting=0 pings=6800 util=10.5% double=0 capViol=0 5xx/neterr=0
+[342s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=279 waiting=0 pings=6807 util=10.5% double=0 capViol=0 5xx/neterr=0
+[343s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=281 waiting=0 pings=6862 util=9.5% double=0 capViol=0 5xx/neterr=0
+[344s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=282 waiting=0 pings=6900 util=9% double=0 capViol=0 5xx/neterr=0
+[345s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=282 waiting=0 pings=6900 util=9% double=0 capViol=0 5xx/neterr=0
+[346s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=282 waiting=0 pings=6900 util=9% double=0 capViol=0 5xx/neterr=0
+[347s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=282 waiting=0 pings=6907 util=9% double=0 capViol=0 5xx/neterr=0
+[348s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=284 waiting=0 pings=6962 util=8% double=0 capViol=0 5xx/neterr=0
+[349s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=284 waiting=0 pings=7000 util=8% double=0 capViol=0 5xx/neterr=0
+[350s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=284 waiting=0 pings=7000 util=8% double=0 capViol=0 5xx/neterr=0
+[351s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=284 waiting=0 pings=7000 util=8% double=0 capViol=0 5xx/neterr=0
+[352s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=285 waiting=0 pings=7007 util=7.5% double=0 capViol=0 5xx/neterr=0
+[353s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=286 waiting=0 pings=7043 util=7% double=0 capViol=0 5xx/neterr=0
+[354s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=286 waiting=0 pings=7095 util=7% double=0 capViol=0 5xx/neterr=0
+[355s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=286 waiting=0 pings=7100 util=7% double=0 capViol=0 5xx/neterr=0
+[356s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=286 waiting=0 pings=7100 util=7% double=0 capViol=0 5xx/neterr=0
+[357s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=286 waiting=0 pings=7102 util=7% double=0 capViol=0 5xx/neterr=0
+[358s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=289 waiting=0 pings=7134 util=5.5% double=0 capViol=0 5xx/neterr=0
+[359s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=290 waiting=0 pings=7187 util=5% double=0 capViol=0 5xx/neterr=0
+[360s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7200 util=4.5% double=0 capViol=0 5xx/neterr=0
+[361s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7200 util=4.5% double=0 capViol=0 5xx/neterr=0
+[362s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7202 util=4.5% double=0 capViol=0 5xx/neterr=0
+[363s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7234 util=4.5% double=0 capViol=0 5xx/neterr=0
+[364s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7286 util=4.5% double=0 capViol=0 5xx/neterr=0
+[365s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7300 util=4.5% double=0 capViol=0 5xx/neterr=0
+[366s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7300 util=4.5% double=0 capViol=0 5xx/neterr=0
+[367s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7302 util=4.5% double=0 capViol=0 5xx/neterr=0
+[368s] settling        created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7307 util=4.5% double=0 capViol=0 5xx/neterr=0
+[368s] verifying       created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7307 util=4.5% double=0 capViol=0 5xx/neterr=0
+[369s] completed       created=300 paid=300 ready=300 offers=332 assigned=300 delivered=291 waiting=0 pings=7307 util=4.5% double=0 capViol=0 5xx/neterr=0
+
+================ RESULT ================
+┌───────────────────────────────────────────────┬──────────────────────┐
+│ (index)                                       │ Values               │
+├───────────────────────────────────────────────┼──────────────────────┤
+│ orders created                                │ 300                  │
+│ payments verified                             │ 300                  │
+│ orders READY (eligible for dispatch)          │ 300                  │
+│ orders assigned                               │ 300                  │
+│ orders delivered                              │ 291                  │
+│ still waiting for capacity                    │ 0                    │
+│ offers seen / accepted / ignored / rejected   │ '332 / 300 / 23 / 9' │
+│ accept 409s (races/expired)                   │ 0                    │
+│ late accepts rejected                         │ '23/23'              │
+│ webhook probes rejected                       │ '0/0'                │
+│ duplicate parallel accepts -> extra successes │ '600 -> 0'           │
+│ DOUBLE ASSIGNMENTS                            │ 0                    │
+│ CAPACITY VIOLATIONS                           │ 0                    │
+│ max orders held by one rider                  │ 2                    │
+│ batched assignments                           │ 142                  │
+│ location pings (errors)                       │ '7307 (0)'           │
+│ HTTP requests / 5xx+network errors / 429      │ '32478 / 0 / 0'      │
+│ API latency p50/p95/p99 ms                    │ '6.6 / 25 / 73.1'    │
+│ location ping p95 ms                          │ 41.5                 │
+│ READY->first offer s p50/p95/p99              │ '0 / 26.6 / 47.6'    │
+│ READY->assigned s p50/p95/p99                 │ '1.8 / 36.5 / 53.2'  │
+│ throughput req/s                              │ 88                   │
+│ server invariants                             │ 'ALL ZERO'           │
+└───────────────────────────────────────────────┴──────────────────────┘
+report: reports/sim-eval-2026-12-21T16-57-00-435Z.json
+CORRECTNESS: PASS

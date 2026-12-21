@@ -83,7 +83,7 @@ The 1 s sweeper also re-enqueues any READY order whose `next_dispatch_at` is due
 | Module | Key files | Notes |
 | --- | --- | --- |
 | auth | `auth.ts`, `routes.ts` | JWT (HS256, `jose`), argon2id, role guards, `actorOf()` |
-| orders | `state-machine.ts`, `service.ts`, `serialize.ts` | `decideTransition()` is the single transition authority; idempotent `createOrder()` |
+| orders | `state-machine.ts`, `service.ts`, `serialize.ts` | `checkTransition()` is the single transition authority; idempotent `createOrder()` |
 | payments | `signature.ts`, `service.ts` | `verifySignature()` (timing-safe, tolerance), `handleWebhook()` |
 | riders | `service.ts` | `ingestLocation()` upsert, `acceptOffer()`, `rejectOffer()`, availability |
 | dispatch | `engine.ts`, `capacity.ts`, `route-planner.ts`, `surge.ts` | `dispatchOrder()`, `expireOffer()`, batching, H3 surge |

@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: tomato
       POSTGRES_DB: tomato
     command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB", "-c", "jit=off"]
-    ports: ["55432:5432"]
+    ports: ["127.0.0.1:55432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
@@ -17,7 +17,7 @@ services:
   redis:
     image: redis:7.4-alpine
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
-    ports: ["56379:6379"]
+    ports: ["127.0.0.1:56379:6379"]
     volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -36,7 +36,7 @@ services:
     build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
     command: ["node", "dist/api.js"]
     env_file: [.env.docker]
-    ports: ["4100:4100"]
+    ports: ["127.0.0.1:4100:4100"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -61,7 +61,7 @@ services:
       context: .
       dockerfile: infrastructure/docker/web.Dockerfile
       args: { NEXT_PUBLIC_API_URL: "http://localhost:4100" }
-    ports: ["3200:3000"]
+    ports: ["127.0.0.1:3200:3000"]
     depends_on: [api]
 volumes:
   pgdata:

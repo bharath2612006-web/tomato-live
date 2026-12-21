@@ -11,7 +11,7 @@
   per-resource ownership checks:
   - orders: `assertCanView()` returns **404, not 403**, for other people's orders, so IDs can't be probed (IDOR),
   - riders: `:id` in the path must equal the token subject for location, offers, accept, reject and availability,
-  - transitions: `decideTransition()` checks role and ownership (restaurant owns order; assigned rider),
+  - transitions: `checkTransition()` checks role and ownership (restaurant owns order; assigned rider),
   - support tools: every tool re-checks ownership with the **server-side identity**; the LLM never chooses whose data it sees,
   - admin access is explicit (`requireRole('ADMIN')`), and admin transitions are recorded with `actor_role` in `order_status_history`.
 - Browsers never put a JWT in a URL: SSE uses fetch with an `Authorization` header.
