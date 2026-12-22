@@ -1,4 +1,6 @@
-import { pool } from '../../db/pool';
+import { locationPool, pool, type Db } from '../../db/pool';
+import { Coalescer } from '../../lib/coalesce';
+import { logger } from '../../lib/logger';
 import { redis } from '../../lib/redis';
 import { computeEta, smoothEta, type Eta } from './eta';
 import type { Job } from '../dispatch/route-planner';
@@ -15,17 +17,20 @@ export const orderStreamKey = (id: string) => `xs:order:${id}`;
 
 export type Wire = { id?: string; event: string; data: unknown };
 
-/** Active orders (assigned, not delivered) for a set of riders, with geometry. */
-export async function activeOrdersFor(riderId: string) {
-  const r = await pool.query(
-    `select o.id, o.status, o.customer_id, o.restaurant_id, o.accepted_at, rs.prep_minutes,
+/** Active orders (assigned, not delivered) per rider, with geometry. */
+export async function activeOrdersByRider(riderIds: string[], db: Db = pool) {
+  const r = await db.query(
+    `select a.rider_id, o.id, o.status, o.customer_id, o.restaurant_id, o.accepted_at, rs.prep_minutes,
             ST_Y(o.pickup_location::geometry) plat, ST_X(o.pickup_location::geometry) plng,
             ST_Y(o.dropoff_location::geometry) dlat, ST_X(o.dropoff_location::geometry) dlng
        from rider_assignments a join orders o on o.id=a.order_id join restaurants rs on rs.id=o.restaurant_id
-      where a.rider_id=$1 and a.status='ACTIVE'`, [riderId],
+      where a.rider_id = any($1::uuid[]) and a.status='ACTIVE'`, [riderIds],
   );
-  return r.rows;
+  const m = new Map<string, any[]>();
+  for (const row of r.rows) { const l = m.get(row.rider_id); if (l) l.push(row); else m.set(row.rider_id, [row]); }
+  return m;
 }
+export const activeOrdersFor = async (riderId: string) => (await activeOrdersByRider([riderId])).get(riderId) ?? [];
 
 export async function etaForOrder(orderRow: any, rider: { lat: number; lng: number; last_seen: string | Date } | null, coRows: any[] = []): Promise<Eta> {
   const co: Job[] = coRows.filter((c) => c.id !== orderRow.id).map((c) => ({
@@ -42,16 +47,30 @@ export async function etaForOrder(orderRow: any, rider: { lat: number; lng: numb
   return eta;
 }
 
-/** Called after every applied location ping. */
-export async function publishRiderLocation(riderId: string, loc: { lat: number; lng: number; heading: number | null; speed: number | null; recorded_at: string }) {
-  const payload = { rider_id: riderId, ...loc, server_time: new Date().toISOString() };
-  await redis.set(`loc:${riderId}`, JSON.stringify(payload), 'EX', 300);
-  await redis.publish(CH.opsLoc, JSON.stringify({ event: 'rider_location', data: payload }));
-  const orders = await activeOrdersFor(riderId);
-  for (const o of orders) {
-    const eta = await etaForOrder(o, { lat: loc.lat, lng: loc.lng, last_seen: payload.server_time }, orders);
+type LiveFix = { lat: number; lng: number; heading: number | null; speed: number | null; recorded_at: string };
+
+const fanOut = new Coalescer<string, LiveFix & { server_time: string }>({
+  concurrency: 2,
+  batchSize: 200,
+  work: publishLocations,
+  onError: (err: any, batch) => logger.warn({ err: err?.message, riders: batch.length }, 'location fan-out failed'),
+});
+
+/** Called after every applied location ping; if publishing falls behind, viewers get the newest position. */
+export const fanOutLocation = (riderId: string, loc: LiveFix) => fanOut.push(riderId, { ...loc, server_time: new Date().toISOString() });
+export const fanOutIdle = () => fanOut.idle();
+
+async function publishLocations(batch: Array<[string, LiveFix & { server_time: string }]>) {
+  const payloads = batch.map(([rider_id, loc]) => ({ rider_id, ...loc }));
+  await Promise.all(payloads.flatMap((p) => [
+    redis.set(`loc:${p.rider_id}`, JSON.stringify(p), 'EX', 300),
+    redis.publish(CH.opsLoc, JSON.stringify({ event: 'rider_location', data: p })),
+  ]));
+  const orders = await activeOrdersByRider(batch.map(([id]) => id), locationPool);
+  await Promise.all(payloads.flatMap((p) => (orders.get(p.rider_id) ?? []).map(async (o, _i, all) => {
     const ch = CH.order(o.id);
-    await redis.publish(ch, JSON.stringify({ event: 'rider_location', data: { order_id: o.id, ...payload } }));
+    await redis.publish(ch, JSON.stringify({ event: 'rider_location', data: { order_id: o.id, ...p } }));
+    const eta = await etaForOrder(o, { lat: p.lat, lng: p.lng, last_seen: p.server_time }, all);
     await redis.publish(ch, JSON.stringify({ event: 'eta_updated', data: eta }));
-  }
+  })));
 }

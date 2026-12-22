@@ -5,18 +5,35 @@ import { logger } from '../lib/logger';
 // Return int8 (bigint, count(*)) as JS numbers; values here are always small.
 pg.types.setTypeParser(20, (v) => Number(v));
 
-export const pool = new pg.Pool({
+const makePool = (max: number, name: string) => new pg.Pool({
   connectionString: config.DATABASE_URL,
-  max: config.DATABASE_POOL_MAX,
+  max,
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
+  connectionTimeoutMillis: config.DATABASE_ACQUIRE_TIMEOUT_MS,
   statement_timeout: 15_000,
-  application_name: process.env.SERVICE_NAME ?? 'tomato',
+  application_name: name,
   // Short OLTP queries: JIT compilation cost 30-120 ms on the 100k-rider KNN query
   // versus ~10 ms without it (see docs/performance-results.md).
   options: '-c jit=off',
 });
-pool.on('error', (err) => logger.error({ err }, 'pg pool error'));
+const service = process.env.SERVICE_NAME ?? 'tomato';
+export const pool = makePool(config.DATABASE_POOL_MAX, service);
+/** Bulkhead for the high-frequency ping path (connections are opened lazily, so other processes pay nothing). */
+export const locationPool = makePool(config.LOCATION_POOL_MAX, `${service}:location`);
+for (const p of [pool, locationPool]) p.on('error', (err) => logger.error({ err }, 'pg pool error'));
+export const closePools = () => Promise.allSettled([pool.end(), locationPool.end()]);
+
+const OVERLOAD_CODES = new Set([
+  '57014',                            // statement_timeout
+  '53300', '57P01', '57P02', '57P03', // too many connections, shutting down, cannot connect now
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+]);
+/** The database (or Redis) is saturated or restarting: the request can be retried as is. */
+export function isOverload(err: any): boolean {
+  return OVERLOAD_CODES.has(err?.code)
+    || /timeout exceeded when trying to connect|connection terminated/i.test(err?.message ?? '')
+    || err?.name === 'MaxRetriesPerRequestError';
+}
 
 export type Db = pg.Pool | pg.PoolClient;
 export type Tx = pg.PoolClient;

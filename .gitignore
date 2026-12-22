@@ -13,3 +13,6 @@ reports/*.json
 !reports/.gitkeep
 apps/web/test-results
 apps/web/playwright-report
+
+# OpenStreetMap extract and OSRM graph (rebuild with pnpm routing:setup)
+infrastructure/osrm/data/

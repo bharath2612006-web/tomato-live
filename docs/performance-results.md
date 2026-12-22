@@ -149,3 +149,26 @@ leak), `multiple_pending_offers`, `accepted_after_expiry`, `terminal_with_live_d
 - No k6 soak test. The simulator is the load tool, and it measures from the client side.
 - The 100k-rider figure is a single query on a synthetic table, not sustained ingestion at
   20k pings/s.
+
+## Overload behaviour (CPU-starved containers)
+
+`scripts/load-tests/overload.sh <image>`: Postgres limited to 0.6 CPU, API to 0.8, worker to 0.4; 300 riders pinging every
+second (15x the brief's rate), 6 new orders per second and offer polling, for 40 s. Own database and Redis DB. Same script,
+limits and machine for both runs (2026-12-23).
+
+| | before (`324a8f9`) | after |
+|---|---|---|
+| HTTP 500 | 3,838 | **0** |
+| Location pings answered 202 | 9,363 of 11,977 | **11,982 of 11,982** |
+| Location p50 / p95 | 6,163 / 10,914 ms | **265 / 1,989 ms** |
+| Orders that reached READY | 123 | **239 of 239** |
+| Offers accepted | 31 (4 accepts failed with 500) | **234 of 234** |
+| Offer polls answered 503 + `Retry-After` | 0 (1,104 were 500) | 1,499 of 4,182 |
+| Outbox: max backlog / oldest event | 262 / 6.4 s | **36 / 2.2 s** |
+| Outbox empty after load ended | 3.5 s | **0.2 s** |
+| Invariant violations | 0 | 0 |
+
+What changed: pings are group-committed (one multi-row upsert for everything waiting) on their own 4-connection pool;
+location fan-out keeps only the newest fix per rider and reads active orders once per batch; ETA and route refreshes no
+longer run inside the outbox transaction; one worker relays at a time, in order per order and in parallel across orders;
+reads are shed first when more than 60 requests wait for a connection; connection and statement timeouts are 503, not 500.

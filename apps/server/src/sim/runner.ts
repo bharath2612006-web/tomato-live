@@ -7,7 +7,7 @@ import { Worker } from 'bullmq';
 import { config } from '../config';
 import { logger } from '../lib/logger';
 import { redis } from '../lib/redis';
-import { pool } from '../db/pool';
+import { closePools, pool } from '../db/pool';
 import { bullConnection, QUEUE } from '../lib/queues';
 import { createActors } from '../modules/eval/actors';
 import { signToken } from '../modules/auth/auth';
@@ -59,6 +59,6 @@ const worker = new Worker(QUEUE.sim, async (job) => {
 
 worker.on('error', (err) => logger.error({ err: err.message }, 'sim worker error'));
 logger.info('simulation runner started');
-const stop = async () => { await worker.close(); await pool.end(); redis.disconnect(); process.exit(0); };
+const stop = async () => { await worker.close(); await closePools(); redis.disconnect(); process.exit(0); };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);

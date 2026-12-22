@@ -3,12 +3,12 @@ import { pool, one, withTx } from '../../db/pool';
 import { AppError, notFound } from '../../lib/errors';
 import { emit } from '../../lib/outbox';
 import { redis } from '../../lib/redis';
-import { logger } from '../../lib/logger';
 import { locationPings, offersTotal } from '../../lib/metrics';
 import { config } from '../../config';
 import { enqueueKick } from '../../lib/queues';
 import { closePendingOffers } from '../dispatch/capacity';
-import { publishRiderLocation } from '../tracking/live';
+import { fanOutLocation } from '../tracking/live';
+import { writeLocation } from './location-writer';
 
 export const LocationBody = z.preprocess(
   (v: any) => {
@@ -44,38 +44,23 @@ function clientTime(v: number | string | undefined, now: number) {
 }
 
 /**
- * One upsert per ping (row per rider, GiST-indexed). Older fixes (by device
- * time) never overwrite newer ones, but still refresh last_seen (server time),
- * because they prove the rider is connected.
+ * One row per rider, GiST-indexed, written in batches (location-writer.ts). Older fixes (by device
+ * time) never overwrite newer ones, but still refresh last_seen (server time), because they prove
+ * the rider is connected.
  */
 export async function ingestLocation(riderId: string, body: LocationInput) {
   const now = Date.now();
-  const recordedAt = new Date(clientTime(body.recorded_at, now));
-  const r = await one(
-    `with prev as (select last_seen, recorded_at from rider_locations where rider_id = $1)
-     insert into rider_locations as cur (rider_id, location, heading, speed_mps, accuracy_m, recorded_at, last_seen)
-     values ($1, ST_SetSRID(ST_MakePoint($2,$3),4326)::geography, $4, $5, $6, $7, clock_timestamp())
-     on conflict (rider_id) do update set
-       location    = case when excluded.recorded_at >= cur.recorded_at then excluded.location   else cur.location   end,
-       heading     = case when excluded.recorded_at >= cur.recorded_at then excluded.heading    else cur.heading    end,
-       speed_mps   = case when excluded.recorded_at >= cur.recorded_at then excluded.speed_mps  else cur.speed_mps  end,
-       accuracy_m  = case when excluded.recorded_at >= cur.recorded_at then excluded.accuracy_m else cur.accuracy_m end,
-       recorded_at = greatest(cur.recorded_at, excluded.recorded_at),
-       last_seen   = excluded.last_seen
-     returning last_seen, (select last_seen from prev) prev_seen, (select recorded_at from prev) prev_recorded`,
-    [riderId, body.lng, body.lat, body.heading ?? null, body.speed ?? null, body.accuracy ?? null, recordedAt],
-  );
-  const applied = !r.prev_recorded || recordedAt >= new Date(r.prev_recorded);
-  const cameOnline = !r.prev_seen || (now - new Date(r.prev_seen).getTime()) / 1000 > config.RIDER_OFFLINE_AFTER_SECONDS;
+  const recordedAt = clientTime(body.recorded_at, now);
+  const { applied, prevSeen, lastSeen } = await writeLocation(riderId, {
+    lat: body.lat, lng: body.lng, heading: body.heading ?? null, speed: body.speed ?? null, accuracy: body.accuracy ?? null, recordedAt,
+  });
+  const cameOnline = !prevSeen || (lastSeen.getTime() - prevSeen.getTime()) / 1000 > config.RIDER_OFFLINE_AFTER_SECONDS;
   locationPings.inc({ result: applied ? 'applied' : 'out_of_order' });
 
-  if (applied) {
-    // Fan-out (tracking SSE + ETA) happens off the request path.
-    publishRiderLocation(riderId, { lat: body.lat, lng: body.lng, heading: body.heading ?? null, speed: body.speed ?? null, recorded_at: recordedAt.toISOString() })
-      .catch((err) => logger.warn({ err, riderId }, 'location fan-out failed'));
-  }
+  // Fan-out (tracking SSE + ETA) happens off the request path, newest fix per rider.
+  if (applied) fanOutLocation(riderId, { lat: body.lat, lng: body.lng, heading: body.heading ?? null, speed: body.speed ?? null, recorded_at: new Date(recordedAt).toISOString() });
   if (cameOnline) enqueueKick(riderId).catch(() => undefined);
-  return { accepted: true, applied, online: true, came_online: cameOnline, server_time: new Date(r.last_seen).toISOString(), ...(applied ? {} : { note: 'older than the last stored fix; location kept, last_seen refreshed' }) };
+  return { accepted: true, applied, online: true, came_online: cameOnline, server_time: lastSeen.toISOString(), ...(applied ? {} : { note: 'older than the last stored fix; location kept, last_seen refreshed' }) };
 }
 
 export async function setAvailability(riderId: string, online: boolean) {

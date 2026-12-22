@@ -10,6 +10,14 @@ const schema = z.object({
   PUBLIC_API_URL: z.string().default('http://localhost:4100'),
   DATABASE_URL: z.string().default('postgres://tomato:tomato@localhost:55432/tomato'),
   DATABASE_POOL_MAX: z.coerce.number().int().default(30),
+  // Rider pings get their own small pool so they can never starve orders, payments or accepts.
+  LOCATION_POOL_MAX: z.coerce.number().int().min(1).default(4),
+  // How long a request may wait for a database connection before it is answered 503 + Retry-After.
+  DATABASE_ACQUIRE_TIMEOUT_MS: z.coerce.number().int().default(5000),
+  // Shed low-priority reads (polling, dashboards) once this many requests queue for a connection.
+  SHED_READS_AT_WAITING: z.coerce.number().int().default(60),
+  // Unwritten pings held in memory before new ones are answered 503.
+  LOCATION_QUEUE_MAX: z.coerce.number().int().default(5000),
   REDIS_URL: z.string().default('redis://localhost:56379'),
   JWT_SECRET: z.string().min(16).default('dev-only-jwt-secret-change-me-please'),
   JWT_TTL_SECONDS: z.coerce.number().int().default(12 * 3600),

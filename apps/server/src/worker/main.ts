@@ -3,7 +3,7 @@ import { hostname } from 'node:os';
 import { Worker } from 'bullmq';
 import { config } from '../config';
 import { logger } from '../lib/logger';
-import { pool } from '../db/pool';
+import { closePools, pool } from '../db/pool';
 import { redis } from '../lib/redis';
 import { bullConnection, enqueueDispatch, QUEUE } from '../lib/queues';
 import { dispatchDuration } from '../lib/metrics';
@@ -86,7 +86,7 @@ async function shutdown(sig: string) {
   const t = setTimeout(() => process.exit(1), 15_000);
   await Promise.allSettled([dispatchWorker.close(), expiryWorker.close()]);
   unlisten();
-  await pool.end().catch(() => undefined);
+  await closePools();
   redis.disconnect();
   clearTimeout(t);
   process.exit(0);

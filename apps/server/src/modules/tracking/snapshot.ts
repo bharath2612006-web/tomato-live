@@ -32,8 +32,8 @@ export async function trackingSnapshot(orderId: string) {
  * Rider pings also publish ETAs, but without this a customer would keep the previous
  * stage's estimate until the next ping, or indefinitely before a rider is assigned.
  */
-export async function publishOrderEta(orderId: string) {
+export async function publishOrderEta(orderId: string, isStale: () => boolean = () => false) {
   const snap = await trackingSnapshot(orderId);
-  if (snap.order.status === 'DELIVERED' || snap.order.status === 'CANCELLED') return;
+  if (snap.order.status === 'DELIVERED' || snap.order.status === 'CANCELLED' || isStale()) return;
   await redis.publish(CH.order(orderId), JSON.stringify({ event: 'eta_updated', data: snap.eta }));
 }

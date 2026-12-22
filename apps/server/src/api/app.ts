@@ -6,8 +6,9 @@ import swaggerUi from '@fastify/swagger-ui';
 import { randomUUID } from 'node:crypto';
 import { config } from '../config';
 import { logger } from '../lib/logger';
-import { AppError } from '../lib/errors';
-import { httpDuration } from '../lib/metrics';
+import { AppError, overloaded } from '../lib/errors';
+import { httpDuration, shedTotal } from '../lib/metrics';
+import { isOverload, pool } from '../db/pool';
 import { authRoutes } from '../modules/auth/routes';
 import { orderRoutes } from '../modules/orders/routes';
 import { paymentRoutes } from '../modules/payments/routes';
@@ -80,6 +81,12 @@ export async function buildApp() {
 
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-request-id', req.id);
+    // Backstop under overload: turn away reads (clients poll them again anyway) while accepts,
+    // payments and status changes keep queueing for a connection.
+    if (req.method === 'GET' && pool.waitingCount >= config.SHED_READS_AT_WAITING && req.url.startsWith('/api/')) {
+      shedTotal.inc({ reason: 'read_backlog' });
+      throw overloaded();
+    }
   });
   app.addHook('onResponse', async (req, reply) => {
     const route = req.routeOptions?.url ?? 'unknown';
@@ -93,6 +100,11 @@ export async function buildApp() {
     let code = 'INTERNAL_ERROR';
     let message = 'An unexpected error occurred.';
     let details: Record<string, unknown> = {};
+    if (!(err instanceof AppError) && isOverload(err)) {
+      shedTotal.inc({ reason: 'database_timeout' });
+      req.log.warn({ err: err.message }, 'database saturated');
+      err = overloaded();
+    }
     if (err instanceof AppError) {
       ({ status, code, message, details } = err);
       for (const [k, v] of Object.entries(err.headers)) reply.header(k, v);
@@ -105,7 +117,7 @@ export async function buildApp() {
     } else if ((err as any).code === '23514') {
       status = 409; code = 'CONSTRAINT_VIOLATION'; message = 'The request would violate a business invariant.';
     }
-    if (status >= 500) req.log.error({ err }, 'unhandled error');
+    if (status >= 500 && status !== 503) req.log.error({ err }, 'unhandled error');
     reply.status(status).send({ error: { code, message, request_id: req.id, details } });
   });
 

@@ -101,7 +101,10 @@ describe('live tracking over SSE', () => {
     expectStatus(await api('POST', `/api/riders/${rd!.id}/location`, { token: rd!.token, body: { lat: o.pickup.lat + 0.01, lng: o.pickup.lng } }), 202);
     const loc = await s.waitFor((e) => e.event === 'rider_location');
     expect(loc.data).toMatchObject({ rider_id: rd!.id, order_id: o.id });
-    const eta1 = await s.waitFor((e) => e.event === 'eta_updated');
+    const eta1 = await s.waitFor((e) => e.event === 'eta_updated' && e.data.stage === 'TO_RESTAURANT');
+    // An ETA computed for the previous stage must never follow the assignment.
+    const afterAssigned = s.events.slice(s.events.findIndex((e) => e.event === 'rider_assigned'));
+    expect(afterAssigned.filter((e) => e.event === 'eta_updated' && e.data.stage === 'FINDING_RIDER')).toEqual([]);
     expect(eta1.data).toMatchObject({ order_id: o.id, stage: 'TO_RESTAURANT', confidence: 'high' });
     expect(eta1.data.eta_minutes).toBeGreaterThan(0);
 

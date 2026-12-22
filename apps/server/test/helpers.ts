@@ -28,8 +28,10 @@ export async function api(method: string, url: string, o: { token?: string; body
 
 export const near = { lat: 12.9716, lng: 77.5946 };
 
+const testIp = `10.${process.pid % 250}.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`;
 export async function actors(o: { riders?: number; restaurants?: number; customers?: number; capacity?: number; radius_m?: number; near?: { lat: number; lng: number } } = {}) {
-  const r = await api('POST', '/api/eval/actors', { body: { riders: o.riders ?? 0, restaurants: o.restaurants ?? 1, customers: o.customers ?? 1, near: o.near ?? near, rider_capacity: o.capacity ?? 2, radius_m: o.radius_m ?? 1500 } });
+  // One address per test process, so a long suite is not limited as if it were a single client.
+  const r = await api('POST', '/api/eval/actors', { remoteAddress: testIp, body: { riders: o.riders ?? 0, restaurants: o.restaurants ?? 1, customers: o.customers ?? 1, near: o.near ?? near, rider_capacity: o.capacity ?? 2, radius_m: o.radius_m ?? 1500 } });
   if (r.status !== 201) throw new Error(`actors: ${r.status} ${JSON.stringify(r.body)}`);
   return r.body as { riders: Array<{ id: string; token: string; capacity: number }>; restaurants: Array<{ id: string; token: string }>; customers: Array<{ id: string; token: string }> };
 }

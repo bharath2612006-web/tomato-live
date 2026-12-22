@@ -19,3 +19,5 @@ export const dispatchDuration = new client.Histogram({
 });
 export const offersTotal = new client.Counter({ name: 'tomato_offers_total', help: 'Offers by outcome', labelNames: ['outcome'], registers: [registry] });
 export const rateLimited = new client.Counter({ name: 'tomato_rate_limited_total', help: 'Requests rejected by rate limit', labelNames: ['bucket'], registers: [registry] });
+export const shedTotal = new client.Counter({ name: 'tomato_shed_requests_total', help: 'Requests answered 503 to protect the database', labelNames: ['reason'], registers: [registry] });
+export const locationBatch = new client.Histogram({ name: 'tomato_location_batch_size', help: 'Pings written per upsert statement', buckets: [1, 2, 5, 10, 25, 50, 100, 250, 500], registers: [registry] });

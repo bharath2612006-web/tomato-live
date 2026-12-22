@@ -2,7 +2,7 @@ export {};
 const { config } = await import('../config');
 const { logger } = await import('../lib/logger');
 const { buildApp } = await import('./app');
-const { pool } = await import('../db/pool');
+const { closePools } = await import('../db/pool');
 const { redis } = await import('../lib/redis');
 
 const app = await buildApp();
@@ -16,7 +16,7 @@ const shutdown = async (sig: string) => {
   logger.info({ sig }, 'shutting down api');
   const t = setTimeout(() => process.exit(1), 10_000);
   await app.close().catch(() => undefined);
-  await pool.end().catch(() => undefined);
+  await closePools();
   redis.disconnect();
   clearTimeout(t);
   process.exit(0);
