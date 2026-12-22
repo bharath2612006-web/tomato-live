@@ -1,17 +1,18 @@
 
-import { hostname } from 'node:os';
 import { Worker } from 'bullmq';
 import { config } from '../config';
 import { logger } from '../lib/logger';
+import { beat, claimTick, instanceId, signOff } from '../lib/instances';
 import { closePools, pool } from '../db/pool';
 import { redis } from '../lib/redis';
 import { bullConnection, enqueueDispatch, QUEUE } from '../lib/queues';
 import { dispatchDuration } from '../lib/metrics';
 import { dispatchOrder, dueOrders, expireOffer, expireOverdueOffers, reconsiderNear } from '../modules/dispatch/engine';
+import { CH } from '../modules/tracking/live';
 import { computeZones } from '../modules/dispatch/surge';
 import { drainOutbox, listenOutbox, relayPollMs } from './relay';
 
-const id = `${hostname()}:${process.pid}`;
+const id = instanceId;
 const stats = { dispatched: 0, no_rider: 0, skipped: 0, expired_by_sweeper: 0, swept: 0, started_at: new Date().toISOString() };
 
 const dispatchWorker = new Worker(QUEUE.dispatch, async (job) => {
@@ -56,14 +57,13 @@ const timers = [
     for (const o of due) await enqueueDispatch(o, 'sweep');
     stats.swept += due.length;
   }),
-  every(5000, 'zones', computeZones),
-  every(5000, 'heartbeat', async () => {
-    await redis.set('worker:heartbeat', JSON.stringify({ id, at: new Date().toISOString(), ...stats }), 'EX', 30);
-  }),
+  every(5000, 'zones', async () => { if (await claimTick('zones', 5000)) await computeZones(); }),
+  every(5000, 'heartbeat', () => beat('worker', stats)),
   every(5000, 'offline', async () => {
+    if (!(await claimTick('offline', 5000))) return;
     // Announce riders that just crossed the offline threshold (UI only; eligibility is computed from last_seen at query time).
     const r = await pool.query(`select rider_id from rider_locations where last_seen between clock_timestamp() - make_interval(secs => $1 + 5) and clock_timestamp() - make_interval(secs => $1)`, [config.RIDER_OFFLINE_AFTER_SECONDS]);
-    for (const row of r.rows) await redis.publish('ch:ops', JSON.stringify({ event: 'rider_offline', data: { rider_id: row.rider_id } }));
+    for (const row of r.rows) await redis.publish(CH.ops, JSON.stringify({ event: 'rider_offline', data: { rider_id: row.rider_id } }));
   }),
   every(10 * 60_000, 'retention', async () => {
     await pool.query(`delete from outbox where published_at < now() - interval '24 hours'`);
@@ -76,6 +76,7 @@ const timers = [
 
 const unlisten = await listenOutbox();
 await drainOutbox();
+await beat('worker', stats).catch(() => undefined);
 logger.info({ id, concurrency: config.DISPATCH_CONCURRENCY }, 'worker started');
 
 let stopping = false;
@@ -87,6 +88,7 @@ async function shutdown(sig: string) {
   const t = setTimeout(() => process.exit(1), 15_000);
   await Promise.allSettled([dispatchWorker.close(), expiryWorker.close()]);
   unlisten();
+  await signOff('worker');
   await closePools();
   redis.disconnect();
   clearTimeout(t);

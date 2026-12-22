@@ -1,18 +1,18 @@
 import { locationPool, pool, type Db } from '../../db/pool';
 import { Coalescer } from '../../lib/coalesce';
 import { logger } from '../../lib/logger';
-import { redis } from '../../lib/redis';
+import { channel, redis } from '../../lib/redis';
 import { legsBetween } from '../../lib/routing';
 import { computeEta, smoothEta, type Eta } from './eta';
 import type { Job } from '../dispatch/route-planner';
 
 /** Channels (Redis pub/sub, so every API instance receives every event). */
 export const CH = {
-  order: (id: string) => `ch:order:${id}`,
-  user: (id: string) => `ch:user:${id}`,
-  ops: 'ch:ops',
-  opsLoc: 'ch:ops:loc',
-  sim: (id: string) => `ch:sim:${id}`,
+  order: (id: string) => channel(`ch:order:${id}`),
+  user: (id: string) => channel(`ch:user:${id}`),
+  ops: channel('ch:ops'),
+  opsLoc: channel('ch:ops:loc'),
+  sim: (id: string) => channel(`ch:sim:${id}`),
 };
 export const orderStreamKey = (id: string) => `xs:order:${id}`;
 

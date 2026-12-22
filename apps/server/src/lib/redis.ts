@@ -13,5 +13,9 @@ export function createRedis(name: string, opts: { forBull?: boolean } = {}) {
   return r;
 }
 
+/** Pub/sub ignores the Redis database number, so channel names carry it: apps sharing a server stay apart. */
+const db = new URL(config.REDIS_URL).pathname.slice(1) || '0';
+export const channel = (name: string) => `${db}:${name}`;
+
 /** Shared command connection (never used for SUBSCRIBE). */
 export const redis = createRedis('cmd');

@@ -1,0 +1,26 @@
+# Several API and worker instances behind a load balancer, on one machine:
+#   docker compose -f docker-compose.yml -f docker-compose.multi.yml --profile app up -d
+services:
+  api:
+    ports: !reset []
+    deploy:
+      replicas: ${INSTANCES:-2}
+    environment: &pool
+      DATABASE_URL: ${MULTI_DATABASE_URL:-postgres://tomato:tomato@postgres:5432/tomato}
+      REDIS_URL: ${MULTI_REDIS_URL:-redis://redis:6379}
+      TRUST_PROXY: "1"          # exactly one proxy in front
+      DATABASE_POOL_MAX: "25"   # per process; PostgreSQL allows 200 connections in total
+  worker:
+    deploy:
+      replicas: ${INSTANCES:-2}
+    environment: *pool
+  balancer:
+    profiles: [app]
+    image: tomato-live-server
+    command: ["node", "/balancer.mjs"]
+    environment: { UPSTREAM_HOST: api, UPSTREAM_PORT: "4100", PORT: "4100" }
+    volumes: ["./infrastructure/multi/balancer.mjs:/balancer.mjs:ro"]
+    ports: ["127.0.0.1:4100:4100"]
+    depends_on: [api]
+  simrunner:
+    environment: { API_URL: "http://balancer:4100" }

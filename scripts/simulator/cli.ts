@@ -33,7 +33,7 @@ const cfg = {
   ...(num('duration') !== undefined ? { durationSec: num('duration') } : {}),
   ...(num('speed') !== undefined ? { riderSpeedMps: num('speed') } : {}),
   ...(num('seed') !== undefined ? { seed: num('seed') } : {}),
-  adminToken: await adminToken(),
+  adminToken,
 };
 
 console.log(`Tomato Live simulator — preset "${preset}" (${p.description}) against ${apiUrl}`);
@@ -43,8 +43,12 @@ const show = (m: Metrics) => {
   last = Date.now();
   console.log(`[${String(m.elapsed_s).padStart(3)}s] ${m.phase.padEnd(15)} created=${m.orders_created} paid=${m.payments_verified} ready=${m.orders_ready} offers=${m.offers_seen} assigned=${m.orders_assigned} delivered=${m.orders_delivered} waiting=${m.waiting_for_capacity} pings=${m.location_pings} util=${m.rider_utilization_pct}% double=${m.double_assignments} capViol=${m.capacity_violations} 5xx/neterr=${m.failed_requests}`);
 };
+// Ctrl-C or kill: stop, then still cancel open orders and take the riders offline. Otherwise the next run's
+// orders are offered to riders nobody is driving any more. A second signal quits at once.
+const control = { paused: false, stopped: false };
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { if (control.stopped) process.exit(130); control.stopped = true; console.log('stopping: cleaning up this run…'); });
 const t = Date.now();
-const res = await runSimulation(cfg, show);
+const res = await runSimulation(cfg, show, control);
 const m = res.metrics;
 const here = dirname(fileURLToPath(import.meta.url));
 const outDir = join(here, '../../reports');

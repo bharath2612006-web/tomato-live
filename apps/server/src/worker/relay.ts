@@ -1,6 +1,6 @@
-import type pg from 'pg';
-import { pool, withTx } from '../db/pool';
-import { redis } from '../lib/redis';
+import { withTx } from '../db/pool';
+import { createRedis, redis } from '../lib/redis';
+import { OUTBOX_WAKE } from '../lib/outbox';
 import { logger } from '../lib/logger';
 import { config } from '../config';
 import { Coalescer } from '../lib/coalesce';
@@ -170,32 +170,17 @@ export async function publishBatch(rows: OutboxRow[], handle: (e: Ev) => Promise
   return { done, failed };
 }
 
-/** LISTEN for new events; reconnects after a database restart (polling covers the gap). */
+/** Drain as soon as someone commits an event. Resubscribes by itself after a Redis restart; the poll covers the gap. */
 export async function listenOutbox() {
-  let stopped = false;
-  let current: pg.PoolClient | undefined;
-  const connect = async () => {
-    const client = await pool.connect();
-    let released = false;
-    const drop = (err?: Error) => { if (!released) { released = true; client.release(err ?? true); } };
-    client.on('error', (err) => {
-      logger.warn({ err: err.message }, 'outbox listener lost; reconnecting');
-      drop(err);
-      if (!stopped) setTimeout(retry, 1000);
-    });
-    await client.query('LISTEN outbox').catch((err) => { drop(err); throw err; });
-    let scheduled = false;
-    client.on('notification', () => {
-      if (scheduled) return;
-      scheduled = true;
-      setImmediate(() => { scheduled = false; void drainOutbox(); });
-    });
-    current = client;
-    if (stopped) drop();
-  };
-  const retry = () => { if (!stopped) connect().catch(() => setTimeout(retry, 1000)); };
-  await connect().catch(() => { setTimeout(retry, 1000); });
-  return () => { stopped = true; try { current?.release(true); } catch { /* already released */ } };
+  const sub = createRedis('outbox-wake');
+  let scheduled = false;
+  sub.on('message', () => {
+    if (scheduled) return;
+    scheduled = true;
+    setImmediate(() => { scheduled = false; void drainOutbox(); });
+  });
+  await sub.subscribe(OUTBOX_WAKE).catch((err) => logger.warn({ err: err.message }, 'outbox wake-up unavailable; polling'));
+  return () => sub.disconnect();
 }
 
 export const relayPollMs = () => (config.NODE_ENV === 'test' ? 100 : 500);

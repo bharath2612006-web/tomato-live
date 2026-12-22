@@ -5,7 +5,8 @@ import { pool, one } from '../../db/pool';
 import { config } from '../../config';
 import { doc, idParams, parse } from '../../lib/http';
 import { notFound } from '../../lib/errors';
-import { registry } from '../../lib/metrics';
+import type { ProcessCounters } from '../../lib/metrics';
+import { instances } from '../../lib/instances';
 import { bullConnection, QUEUE } from '../../lib/queues';
 import { authenticate, requireRole } from '../auth/auth';
 import { cachedZones } from '../dispatch/surge';
@@ -15,6 +16,10 @@ import { loadOrder } from '../orders/serialize';
 import { simplify } from '../../lib/routing';
 import { runInvariants } from './invariants';
 import { workerHeartbeat } from './health';
+
+/** Read-only handles for queue counts, created once: every new Queue adds listeners to the shared connection. */
+const handles = new Map<string, Queue>();
+const inspect = (name: string) => handles.get(name) ?? handles.set(name, new Queue(name, { connection: bullConnection() })).get(name)!;
 
 const SLA_MIN = 45;
 const admin = [authenticate, requireRole('ADMIN')];
@@ -137,32 +142,27 @@ export async function opsRoutes(app: FastifyInstance) {
   app.get('/api/ops/system', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Queue, worker and pipeline health' }) }, async () => {
     const queues: Record<string, unknown> = {};
     for (const name of [QUEUE.dispatch, QUEUE.expiry, QUEUE.sim]) {
-      const q = new Queue(name, { connection: bullConnection() });
+      const q = inspect(name);
       queues[name] = await q.getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed').catch(() => null);
       const failed = await q.getFailed(0, 4).catch(() => []);
       (queues[name] as any).recent_failures = failed.map((j) => ({ id: j.id, name: j.name, reason: j.failedReason?.slice(0, 200), attempts: j.attemptsMade }));
     }
-    const [outbox, rejections, metrics] = await Promise.all([
+    const [outbox, rejections, apis] = await Promise.all([
       one(`select count(*) filter (where published_at is null) backlog, max(extract(epoch from now() - created_at)) filter (where published_at is null) oldest_s from outbox`),
       pool.query(`select reason, count(*) n, max(created_at) last_at from payment_rejections where created_at > now() - interval '24 hours' group by reason order by n desc`),
-      registry.getMetricsAsJSON(),
+      instances('api'),
     ]);
-    const pick = (name: string) => metrics.find((m) => m.name === name);
-    const sum = (name: string) => (pick(name)?.values ?? []).reduce((s: number, v: any) => s + (v.labels?.le === undefined ? Number(v.value) : 0), 0);
-    const http = pick('tomato_http_request_duration_seconds');
-    const reqCount = (http?.values ?? []).filter((v: any) => v.metricName?.endsWith('_count')).reduce((s: number, v: any) => s + Number(v.value), 0);
-    const reqSum = (http?.values ?? []).filter((v: any) => v.metricName?.endsWith('_sum')).reduce((s: number, v: any) => s + Number(v.value), 0);
+    const live = apis as unknown as Array<ProcessCounters & { id: string; status: string }>;
+    const sum = (k: keyof ProcessCounters) => live.reduce((s, x) => s + Number(x[k] ?? 0), 0);
     return {
       worker: await workerHeartbeat(),
       queues,
       outbox: { backlog: outbox.backlog, oldest_unpublished_s: outbox.oldest_s == null ? null : Math.round(outbox.oldest_s) },
       payment_rejections_24h: rejections.rows,
       api_process: {
-        requests: reqCount, avg_latency_ms: reqCount ? Math.round((reqSum / reqCount) * 10000) / 10 : null,
-        location_pings: sum('tomato_location_pings_total'),
-        sse_connections: (pick('tomato_sse_connections')?.values ?? []).reduce((s: number, v: any) => s + Number(v.value), 0),
-        rate_limited: sum('tomato_rate_limited_total'),
-        note: 'Counters are per API process since start.',
+        requests: sum('requests'), avg_latency_ms: sum('requests') ? Math.round((sum('latency_ms_total') / sum('requests')) * 10) / 10 : null,
+        location_pings: sum('location_pings'), sse_connections: sum('sse_connections'), rate_limited: sum('rate_limited'),
+        instances: live, note: 'Totals over all running API instances since each started, refreshed every 5 s.',
       },
     };
   });

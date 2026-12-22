@@ -47,6 +47,10 @@ export async function one<T extends pg.QueryResultRow = any>(text: string, param
   return r.rows[0];
 }
 
+const commitHooks = new WeakMap<Tx, Set<() => void>>();
+/** Run fn once if and when this withTx transaction commits (the same function registers only once). */
+export function afterCommit(tx: Tx, fn: () => void) { commitHooks.get(tx)?.add(fn); }
+
 const RETRYABLE = new Set(['40001', '40P01']); // serialization_failure, deadlock_detected
 
 /**
@@ -58,9 +62,12 @@ export async function withTx<T>(fn: (tx: Tx) => Promise<T>, opts: { retries?: nu
   for (let attempt = 0; ; attempt++) {
     const client = await pool.connect();
     try {
+      const hooks = new Set<() => void>();
+      commitHooks.set(client, hooks);
       await client.query('BEGIN');
       const result = await fn(client);
       await client.query('COMMIT');
+      hooks.forEach((fn) => fn());
       return result;
     } catch (err: any) {
       await client.query('ROLLBACK').catch(() => undefined);
@@ -70,6 +77,7 @@ export async function withTx<T>(fn: (tx: Tx) => Promise<T>, opts: { retries?: nu
       }
       throw err;
     } finally {
+      commitHooks.delete(client);
       client.release();
     }
   }

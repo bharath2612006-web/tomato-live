@@ -28,7 +28,8 @@ export type SimConfig = {
   radiusM: number;
   seed: number;
   webhookSecret: string;
-  adminToken?: string;
+  /** Fetched when needed at the end: access tokens live 15 minutes, a run can be longer. */
+  adminToken?: () => Promise<string | undefined>;
   /** Cancel the run's leftover in-flight orders and take its riders offline once results are recorded (default true). */
   cleanupAtEnd?: boolean;
   lateAcceptProbe: boolean;      // try to accept some offers after they expire (must 409)
@@ -55,7 +56,7 @@ export const PRESETS: Record<string, Partial<SimConfig> & { label: string; descr
 
 export const DEFAULTS: Omit<SimConfig, 'apiUrl' | 'webhookSecret'> = {
   riders: 100, restaurants: 10, customers: 200, orders: 300, durationSec: 120, riderCapacity: 2,
-  riderSpeedMps: 70, pingIntervalSec: 5, acceptProbability: 0.95, rejectProbability: 0.02, paymentSuccessProbability: 1,
+  riderSpeedMps: 150, pingIntervalSec: 5, acceptProbability: 0.95, rejectProbability: 0.02, paymentSuccessProbability: 1,
   prepSeconds: [3, 8], riderOfflineProbability: 0, center: { lat: 12.9716, lng: 77.5946 }, radiusM: 3000, seed: 42,
   lateAcceptProbe: false, duplicateAcceptProbe: false, paymentSecurityProbe: false, graceSec: 240,
 };
@@ -456,8 +457,9 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   m.elapsed_s = Math.round((Date.now() - t0) / 1000);
   m.throughput_rps = Math.round((m.http_requests / Math.max(1, m.elapsed_s)) * 10) / 10;
   m.waiting_for_capacity = list.filter((o) => o.status === 'READY' && !o.rider).length;
-  if (cfg.adminToken) {
-    const inv = await http('GET', '/api/ops/invariants', cfg.adminToken);
+  const adminToken = await cfg.adminToken?.();
+  if (adminToken) {
+    const inv = await http('GET', '/api/ops/invariants', adminToken);
     if (inv.status === 200) m.invariants = { ok: inv.data.ok, results: inv.data.results.map((r: any) => ({ name: r.name, violations: r.violations })) };
   }
   // 6) Clean up AFTER results are frozen: in-flight orders would otherwise sit forever with a
@@ -470,7 +472,7 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     const open = list.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED');
     for (let i = 0; i < open.length; i += 20) {
       await Promise.all(open.slice(i, i + 20).map(async (o) => {
-        const token = o.status === 'PICKED_UP' ? cfg.adminToken : o.restaurant.token;
+        const token = o.status === 'PICKED_UP' ? adminToken : o.restaurant.token;
         if (!token) return;
         const r = await http('POST', `/api/orders/${o.id}/status`, token, { status: 'CANCELLED', reason: 'simulation ended' });
         if (r.status === 200) { o.status = 'CANCELLED'; m.cancelled_at_end++; }

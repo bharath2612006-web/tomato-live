@@ -38,7 +38,7 @@ const worker = new Worker(QUEUE.sim, async (job) => {
     const result = await runSimulation({
       ...preset, ...run.overrides,
       apiUrl: config.API_URL, webhookSecret: config.WEBHOOK_SECRET,
-      adminToken: admin ? await signToken({ id: admin.id, role: 'ADMIN' }, 3600) : undefined,
+      adminToken: async () => (admin ? signToken({ id: admin.id, role: 'ADMIN' }, 600) : undefined),
       actorsProvider: (n) => createActors({ ...n, radius_m: run.overrides?.radiusM ?? preset.radiusM ?? 3000, tag: `sim:${id}` }),
     }, (m) => {
       const msg = JSON.stringify({ event: 'metrics', data: m });

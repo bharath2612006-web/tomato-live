@@ -21,3 +21,14 @@ export const offersTotal = new client.Counter({ name: 'tomato_offers_total', hel
 export const rateLimited = new client.Counter({ name: 'tomato_rate_limited_total', help: 'Requests rejected by rate limit', labelNames: ['bucket'], registers: [registry] });
 export const shedTotal = new client.Counter({ name: 'tomato_shed_requests_total', help: 'Requests answered 503 to protect the database', labelNames: ['reason'], registers: [registry] });
 export const locationBatch = new client.Histogram({ name: 'tomato_location_batch_size', help: 'Pings written per upsert statement', buckets: [1, 2, 5, 10, 25, 50, 100, 250, 500], registers: [registry] });
+
+export type ProcessCounters = { requests: number; latency_ms_total: number; location_pings: number; sse_connections: number; rate_limited: number };
+/** This process's totals since start, published with its heartbeat so the system page can add up all instances. */
+export async function processCounters(): Promise<ProcessCounters> {
+  const total = async (m: { get(): Promise<{ values: Array<{ value: number; metricName?: string }> }> }, suffix = '') =>
+    (await m.get()).values.reduce((s, v) => s + (!suffix || v.metricName?.endsWith(suffix) ? v.value : 0), 0);
+  return {
+    requests: await total(httpDuration, '_count'), latency_ms_total: Math.round((await total(httpDuration, '_sum')) * 1000),
+    location_pings: await total(locationPings), sse_connections: await total(sseConnections), rate_limited: await total(rateLimited),
+  };
+}

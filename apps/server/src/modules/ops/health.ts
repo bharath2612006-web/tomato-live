@@ -5,6 +5,7 @@ import { registry } from '../../lib/metrics';
 import { config } from '../../config';
 import { routingStatus } from '../../lib/routing';
 import { AppError } from '../../lib/errors';
+import { instanceId, instances } from '../../lib/instances';
 
 async function check<T>(fn: () => Promise<T>) {
   const t = performance.now();
@@ -12,12 +13,14 @@ async function check<T>(fn: () => Promise<T>) {
   catch (e: any) { return { status: 'down', error: e?.message?.slice(0, 120) }; }
 }
 
+/** Up while any worker is beating: they are interchangeable. Totals are summed over live workers. */
 export async function workerHeartbeat() {
-  const raw = await redis.get('worker:heartbeat').catch(() => null);
-  if (!raw) return { status: 'down', last_beat: null };
-  const hb = JSON.parse(raw);
-  const age = (Date.now() - new Date(hb.at).getTime()) / 1000;
-  return { status: age < 15 ? 'up' : 'stale', last_beat: hb.at, age_s: Math.round(age), ...hb };
+  const all = await instances('worker').catch(() => []);
+  if (!all.length) return { status: 'down', last_beat: null, instances: [] };
+  const latest = all.reduce((a, b) => (a.at > b.at ? a : b));
+  const total: Record<string, number> = {};
+  for (const w of all) for (const [k, v] of Object.entries(w)) if (typeof v === 'number' && k !== 'age_s') total[k] = (total[k] ?? 0) + v;
+  return { status: latest.status, last_beat: latest.at, at: latest.at, age_s: latest.age_s, ...total, instances: all };
 }
 
 export async function healthRoutes(app: FastifyInstance) {
@@ -37,7 +40,7 @@ export async function healthRoutes(app: FastifyInstance) {
     return {
       status: ok ? (worker.status === 'up' ? 'ok' : 'degraded') : 'down',
       version: '1.0.0', uptime_s: Math.round(process.uptime()),
-      components: { api: { status: 'up' }, database: db, redis: rd, worker, routing: { status: routingStatus() } },
+      components: { api: { status: 'up', instance: instanceId }, database: db, redis: rd, worker, routing: { status: routingStatus() } },
       features: { eval_endpoints: config.ENABLE_EVAL_ENDPOINTS, batching: config.BATCHING_ENABLED, surge: config.SURGE_ENABLED, rate_limit: config.RATE_LIMIT_ENABLED, llm: config.LLM_PROVIDER !== 'none' && !!config.LLM_API_KEY },
     };
   });

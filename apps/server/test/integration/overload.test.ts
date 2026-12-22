@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { locationPool, pool } from '../../src/db/pool';
-import { drainOutbox } from '../../src/worker/relay';
+import { randomUUID } from 'node:crypto';
+import { locationPool, pool, withTx } from '../../src/db/pool';
+import { createRedis } from '../../src/lib/redis';
+import { emit, OUTBOX_WAKE } from '../../src/lib/outbox';
+import { drainOutbox, listenOutbox } from '../../src/worker/relay';
 import { actors, api, uniqueCenter } from './../helpers';
 import { config } from '../../src/config';
 
@@ -106,3 +109,26 @@ describe('single active relay', () => {
   });
 });
 
+
+describe('relay wake-up', () => {
+  it('a committed event wakes the relay without polling; a rolled-back one does not', async () => {
+    const sub = createRedis('test-wake');
+    let wakes = 0;
+    sub.on('message', () => wakes++);
+    await sub.subscribe(OUTBOX_WAKE);
+    const unlisten = await listenOutbox();
+    const type = `test.${randomUUID()}`;
+    await withTx(async (tx) => { await emit(tx, { type }); throw new Error('rollback'); }).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(wakes).toBe(0);
+    await withTx((tx) => emit(tx, { type }));
+    const published = async () => (await pool.query(`select published_at from outbox where topic=$1`, [type])).rows;
+    const end = Date.now() + 2000;
+    while (!(await published())[0]?.published_at && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    const rows = await published();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].published_at).toBeTruthy(); // nothing polls in this test: the wake-up did it
+    expect(wakes).toBe(1);
+    unlisten(); sub.disconnect();
+  });
+});

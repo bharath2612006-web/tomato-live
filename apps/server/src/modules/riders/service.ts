@@ -7,7 +7,7 @@ import { locationPings, offersTotal } from '../../lib/metrics';
 import { config } from '../../config';
 import { enqueueKick } from '../../lib/queues';
 import { closePendingOffers } from '../dispatch/capacity';
-import { activeOrdersFor, fanOutLocation } from '../tracking/live';
+import { CH, activeOrdersFor, fanOutLocation } from '../tracking/live';
 import { legsBetween, pathThrough } from '../../lib/routing';
 import { planRoute } from '../dispatch/route-planner';
 import { writeLocation } from './location-writer';
@@ -68,7 +68,7 @@ export async function ingestLocation(riderId: string, body: LocationInput) {
 export async function setAvailability(riderId: string, online: boolean) {
   const r = await one(`update riders set status=$2 where id=$1 returning id, status`, [riderId, online ? 'ONLINE' : 'OFFLINE']);
   if (!r) throw notFound('Rider');
-  await redis.publish('ch:ops', JSON.stringify({ event: 'rider_status', data: { rider_id: riderId, status: r.status } })).catch(() => undefined);
+  await redis.publish(CH.ops, JSON.stringify({ event: 'rider_status', data: { rider_id: riderId, status: r.status } })).catch(() => undefined);
   if (online) enqueueKick(riderId).catch(() => undefined);
   return r;
 }
