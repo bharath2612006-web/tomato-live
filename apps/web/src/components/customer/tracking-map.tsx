@@ -1,87 +1,74 @@
 "use client";
 
 import * as maplibregl from "maplibre-gl";
-import type { GeoJSONSource } from "maplibre-gl";
 import { useEffect, useRef } from "react";
-import { Interpolator, MapCanvas, fitTo, useMap } from "@/components/map/map-canvas";
+import { Interpolator, MapCanvas, fitTo, useMap, type P } from "@/components/map/map-canvas";
 import { homeEl, restaurantEl, riderEl } from "@/components/map/markers";
+import { addRouteLayers, ahead, lngLat, removeRouteLayers, setLines, type Route } from "@/components/map/route";
+import { mapColors } from "@/lib/css-color";
 
-type P = { lat: number; lng: number };
+type Props = { pickup: P; dropoff: P; rider: P | null; route: Route | null; stale: boolean };
 
-function Layer({ pickup, dropoff, rider, stage, stale }: { pickup: P; dropoff: P; rider: P | null; stage: string; stale: boolean }) {
+function Layer({ pickup, dropoff, rider, route, stale }: Props) {
   const map = useMap()!;
   const interp = useRef(new Interpolator()).current;
-  const riderMarker = useRef<maplibregl.Marker | null>(null);
-  const stageRef = useRef(stage);
-  stageRef.current = stage;
-  const fitted = useRef(false);
+  const marker = useRef<maplibregl.Marker | null>(null);
+  const live = useRef({ route, dirty: true });
 
   useEffect(() => {
-    const r = new maplibregl.Marker({ element: restaurantEl() }).setLngLat([pickup.lng, pickup.lat]).addTo(map);
-    const h = new maplibregl.Marker({ element: homeEl(), anchor: "bottom" }).setLngLat([dropoff.lng, dropoff.lat]).addTo(map);
-    map.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-    map.addLayer({ id: "route-casing", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#ffffff", "line-width": 7, "line-opacity": 0.9 } });
-    map.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#d7322d", "line-width": 3.5, "line-dasharray": [1, 1.6] } });
+    live.current = { route, dirty: true };
+  }, [route, rider]);
 
+  useEffect(() => {
+    const kitchen = new maplibregl.Marker({ element: restaurantEl() }).setLngLat(lngLat(pickup)).addTo(map);
+    const home = new maplibregl.Marker({ element: homeEl(), anchor: "bottom" }).setLngLat(lngLat(dropoff)).addTo(map);
+    addRouteLayers(map, "route", mapColors());
     let raf = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      const p = interp.get("rider");
-      if (p && riderMarker.current) riderMarker.current.setLngLat(p);
-      const st = stageRef.current;
-      const coords: number[][] = [];
-      if (p && st === "TO_RESTAURANT") coords.push(p, [pickup.lng, pickup.lat], [dropoff.lng, dropoff.lat]);
-      else if (p && st === "TO_CUSTOMER") coords.push(p, [dropoff.lng, dropoff.lat]);
-      else if (st !== "DONE") coords.push([pickup.lng, pickup.lat], [dropoff.lng, dropoff.lat]);
-      (map.getSource("route") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: coords.length ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } }] : [] });
+      if (!live.current.dirty && !interp.moving()) return;
+      const at = interp.get("rider");
+      if (at) marker.current?.setLngLat(at);
+      live.current.dirty = false;
+      const r = live.current.route;
+      setLines(map, "route", r ? [{ coordinates: at ? ahead(r.coordinates, at) : r.coordinates, estimated: r.basis !== "road_route" }] : []);
     };
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
-      r.remove();
-      h.remove();
-      riderMarker.current?.remove();
-      riderMarker.current = null;
-      if (map.getStyle()) {
-        if (map.getLayer("route")) map.removeLayer("route");
-        if (map.getLayer("route-casing")) map.removeLayer("route-casing");
-        if (map.getSource("route")) map.removeSource("route");
-      }
+      for (const m of [kitchen, home, marker.current]) m?.remove();
+      marker.current = null;
+      removeRouteLayers(map, "route");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
 
   useEffect(() => {
     if (!rider) {
-      riderMarker.current?.remove();
-      riderMarker.current = null;
+      marker.current?.remove();
+      marker.current = null;
       interp.delete("rider");
       return;
     }
     interp.set("rider", rider.lng, rider.lat);
-    if (!riderMarker.current) {
-      riderMarker.current = new maplibregl.Marker({ element: riderEl({ busy: true, label: "Your rider" }) }).setLngLat([rider.lng, rider.lat]).addTo(map);
-    }
-    if (!fitted.current) {
-      fitted.current = true;
-      fitTo(map, [rider, pickup, dropoff], { padding: 70 });
-    }
-  }, [rider?.lat, rider?.lng, map]); // eslint-disable-line react-hooks/exhaustive-deps
+    marker.current ??= new maplibregl.Marker({ element: riderEl({ busy: true, label: "Your rider" }) }).setLngLat(lngLat(rider)).addTo(map);
+  }, [rider?.lat, rider?.lng, !rider, map]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Show the whole trip when the rider or the first route appears; after that the view belongs to the customer.
+  useEffect(() => {
+    fitTo(map, [rider, pickup, dropoff, ...(route?.coordinates ?? []).map(([lng, lat]) => ({ lat, lng }))], { padding: 70 });
+  }, [!rider, !route, map]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    riderMarker.current?.getElement().style.setProperty("filter", stale ? "grayscale(1) opacity(.7)" : "none");
-  }, [stale]);
-
-  useEffect(() => {
-    if (!rider) fitTo(map, [pickup, dropoff], { padding: 70 });
-  }, [map]); // eslint-disable-line react-hooks/exhaustive-deps
+    marker.current?.getElement().style.setProperty("filter", stale ? "grayscale(1) opacity(.7)" : "none");
+  }, [stale, !rider]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return null;
 }
 
-export function TrackingMap(props: { pickup: P; dropoff: P; rider: P | null; stage: string; stale: boolean; className?: string }) {
+export function TrackingMap({ className, ...props }: Props & { className?: string }) {
   return (
-    <MapCanvas className={props.className} center={props.dropoff} zoom={13}>
+    <MapCanvas className={className} center={props.dropoff} zoom={13}>
       <Layer {...props} />
     </MapCanvas>
   );

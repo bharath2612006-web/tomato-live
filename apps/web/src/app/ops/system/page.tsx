@@ -1,155 +1,170 @@
 "use client";
 
+import { Button } from "@astryxdesign/core/Button";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Link } from "@astryxdesign/core/Link";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Table, pixel, proportional } from "@astryxdesign/core/Table";
+import { Text } from "@astryxdesign/core/Text";
+import { Token } from "@astryxdesign/core/Token";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, CheckCircle2, CircleX, RefreshCw } from "lucide-react";
-import { AppShell } from "@/components/shell/app-shell";
+import type { ReactNode } from "react";
+import { Line } from "@/components/common/line";
 import { ErrorState } from "@/components/common/status";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { OpsShell } from "@/components/shell/ops-shell";
 import { API_URL, api } from "@/lib/api";
-import { ago, num } from "@/lib/format";
+import { ago, num, sentence } from "@/lib/format";
 import { useRoleSession } from "@/lib/session";
-import { cn } from "@/lib/utils";
 
-function Panel({ title, children, action, className }: { title: string; children: React.ReactNode; action?: React.ReactNode; className?: string }) {
-  return (
-    <section className={cn("rounded-xl border bg-card", className)}>
-      <div className="flex h-11 items-center justify-between border-b px-4">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
+const COMPONENTS: Record<string, string> = { api: "API", database: "PostgreSQL", redis: "Redis", worker: "Dispatch worker", routing: "Road routing" };
 
-function Dot({ ok, warn }: { ok: boolean; warn?: boolean }) {
-  return <span className={cn("size-2 shrink-0 rounded-full", ok ? (warn ? "bg-warning" : "bg-success") : "bg-destructive")} />;
-}
+const FEATURES: Record<string, string> = { eval_endpoints: "Evaluation API", batching: "Shared trips", surge: "Demand zones", rate_limit: "Rate limits", llm: "AI model" };
+const CHECKS: Record<string, string> = {
+  double_assignment: "Order given to two riders",
+  multiple_active_assignments: "Order with two active riders",
+  capacity_violation: "Rider over the limit",
+  load_mismatch: "Rider slot count is wrong",
+  multiple_pending_offers: "Order offered twice at once",
+  accepted_after_expiry: "Offer accepted too late",
+  terminal_with_live_dispatch: "Finished order still in dispatch",
+  rider_pointer_mismatch: "Order shows the wrong rider",
+  accepted_without_payment: "Unpaid order accepted",
+  duplicate_payments: "Order paid twice",
+};
+
+type Instance = { id: string; type: string; status: string; age_s: number | null; work: string };
 
 export default function SystemPage() {
   const token = useRoleSession("ADMIN").session!.token;
   const health = useQuery({ queryKey: ["health-full"], queryFn: () => fetch(`${API_URL}/health`).then((r) => r.json()), refetchInterval: 4000 });
   const sys = useQuery({ queryKey: ["ops-system"], queryFn: () => api("/api/ops/system", { token }), refetchInterval: 4000 });
-  const inv = useQuery({ queryKey: ["ops-invariants"], queryFn: () => api("/api/ops/invariants", { token }), refetchInterval: 15000 });
+  const inv = useQuery({ queryKey: ["ops-invariants"], queryFn: () => api("/api/ops/invariants", { token }), refetchInterval: 15_000 });
   const h = health.data;
   const s = sys.data;
 
+  const queues = Object.entries((s?.queues ?? {}) as Record<string, any>).map(([name, q]) => ({ name, waiting: q?.waiting, active: q?.active, delayed: q?.delayed, failed: q?.failed, completed: q?.completed }));
+  const failures = Object.values((s?.queues ?? {}) as Record<string, any>).flatMap((q) => q?.recent_failures ?? []);
+  const instances: Instance[] = [
+    ...(s?.api_process.instances ?? []).map((i: any) => ({ id: i.id, type: "API", status: i.status, age_s: i.age_s, work: `${num(i.requests)} requests, ${num(i.sse_connections)} live streams` })),
+    ...(s?.worker?.instances ?? []).map((i: any) => ({ id: i.id, type: "Worker", status: i.status, age_s: i.age_s, work: `${num(i.dispatched)} offers sent` })),
+  ];
+
   return (
-    <AppShell
-      title="System health"
-      subtitle="API, database, queues, worker and correctness invariants"
-      actions={<a href={`${API_URL}/docs`} target="_blank" rel="noreferrer" className="hidden h-8 items-center gap-1 rounded-lg border bg-card px-2.5 text-sm font-medium hover:bg-muted sm:inline-flex">Swagger <ArrowUpRight className="size-3.5" /></a>}
-    >
-      <div className="mx-auto grid max-w-7xl gap-4 p-4 sm:p-6 lg:grid-cols-3">
-        <Panel title="Components" className="lg:col-span-1">
-          {!h ? <Skeleton className="m-4 h-32" /> : (
-            <ul className="divide-y">
-              {Object.entries(h.components as Record<string, any>).map(([k, v]) => (
-                <li key={k} className="flex items-center gap-2.5 px-4 py-2.5 text-sm">
-                  <Dot ok={v.status === "up"} warn={v.status === "stale"} />
-                  <span className="flex-1 font-medium capitalize">{k === "api" ? "API" : k}</span>
-                  <span className="tnum text-xs text-muted-foreground">
-                    {v.latency_ms != null ? `${v.latency_ms} ms` : v.age_s != null ? `beat ${v.age_s}s ago` : v.status}
-                  </span>
-                </li>
-              ))}
-              <li className="flex flex-wrap gap-1.5 px-4 py-3">
-                {Object.entries(h.features as Record<string, boolean>).map(([k, on]) => (
-                  <span key={k} className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", on ? "bg-success-soft text-success" : "bg-muted text-muted-foreground")}>{k.replace(/_/g, " ")}: {on ? "on" : "off"}</span>
+    <OpsShell title="System health" actions={<Button size="sm" label="API docs" href={`${API_URL}/docs`} target="_blank" />}>
+      <VStack gap={10} maxWidth={1200} className="mx-auto">
+        {(sys.error || health.error) && <ErrorState error={sys.error ?? health.error} onRetry={() => { void sys.refetch(); void health.refetch(); }} />}
+
+        <div className="grid gap-10 lg:grid-cols-2">
+          <Block title="Services">
+            {!h ? <Skeleton height={200} /> : (
+              <List edge="outset" hasDividers density="compact">
+                {Object.entries(h.components as Record<string, any>).map(([k, v]) => (
+                  <ListItem
+                    key={k}
+                    startContent={<StatusDot variant={v.status === "up" ? "success" : v.status === "off" ? "neutral" : v.status === "stale" ? "warning" : "error"} label={v.status} />}
+                    label={COMPONENTS[k] ?? sentence(k)}
+                    endContent={<Text type="supporting" hasTabularNumbers>{k === "routing" && v.status !== "up" ? "Using straight-line estimates" : v.latency_ms != null ? `${v.latency_ms} ms` : v.age_s != null ? `seen ${v.age_s} s ago` : sentence(v.status)}</Text>}
+                  />
                 ))}
-              </li>
-              <li className="px-4 py-2 text-xs text-muted-foreground">Uptime {num(h.uptime_s)} s · version {h.version}</li>
-            </ul>
-          )}
-        </Panel>
+              </List>
+            )}
+            {h && (
+              <HStack gap={2} wrap="wrap">
+                {Object.entries(h.features as Record<string, boolean>).map(([k, on]) => <Token key={k} size="sm" label={`${FEATURES[k] ?? sentence(k)} ${on ? "on" : "off"}`} color={on ? "green" : "gray"} />)}
+              </HStack>
+            )}
+          </Block>
 
-        <Panel title="Queues (BullMQ)" className="lg:col-span-2">
-          {sys.error ? <ErrorState error={sys.error} onRetry={() => sys.refetch()} /> : !s ? <Skeleton className="m-4 h-32" /> : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="border-b text-left text-xs text-muted-foreground">
-                  <tr>{["Queue", "Waiting", "Active", "Delayed", "Failed", "Completed"].map((c) => <th key={c} className="px-4 py-2 font-normal">{c}</th>)}</tr>
-                </thead>
-                <tbody className="tnum">
-                  {Object.entries(s.queues as Record<string, any>).map(([name, q]) => (
-                    <tr key={name} className="border-b last:border-0">
-                      <td className="px-4 py-2 font-mono text-xs">{name}</td>
-                      <td className="px-4 py-2">{q?.waiting ?? "—"}</td>
-                      <td className="px-4 py-2">{q?.active ?? "—"}</td>
-                      <td className="px-4 py-2">{q?.delayed ?? "—"}</td>
-                      <td className={cn("px-4 py-2", q?.failed > 0 && "text-destructive")}>{q?.failed ?? "—"}</td>
-                      <td className="px-4 py-2 text-muted-foreground">{q?.completed ?? "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {Object.values(s.queues as Record<string, any>).some((q) => q?.recent_failures?.length) && (
-                <div className="border-t px-4 py-3">
-                  <p className="mb-1 text-xs font-medium text-muted-foreground">Recent failed jobs</p>
-                  <ul className="space-y-1 font-mono text-[11px]">
-                    {Object.values(s.queues as Record<string, any>).flatMap((q) => q?.recent_failures ?? []).map((f: any) => (
-                      <li key={f.id} className="truncate"><span className="text-destructive">{f.name}</span> {f.id} · attempts {f.attempts} · {f.reason}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="grid grid-cols-2 divide-x border-t text-sm sm:grid-cols-4">
-                <div className="px-4 py-3"><p className="text-xs text-muted-foreground">Outbox backlog</p><p className="tnum font-semibold">{s.outbox.backlog}</p></div>
-                <div className="px-4 py-3"><p className="text-xs text-muted-foreground">Oldest unpublished</p><p className="tnum font-semibold">{s.outbox.oldest_unpublished_s == null ? "—" : `${s.outbox.oldest_unpublished_s}s`}</p></div>
-                <div className="px-4 py-3"><p className="text-xs text-muted-foreground">Worker heartbeat</p><p className="tnum font-semibold">{s.worker?.at ? ago(s.worker.at) : "none"}</p></div>
-                <div className="px-4 py-3"><p className="text-xs text-muted-foreground">Worker status</p><p className={cn("font-semibold", s.worker?.status === "up" ? "text-success" : "text-destructive")}>{s.worker?.status ?? "down"}</p></div>
-              </div>
-            </div>
-          )}
-        </Panel>
+          <Block title="Correctness checks" action={<Button size="sm" variant="ghost" label="Run again" isLoading={inv.isFetching} onClick={() => void inv.refetch()} />}>
+            <Text color="secondary">Each check counts broken rules in the database. Every count must be zero.</Text>
+            {!inv.data ? <Skeleton height={200} /> : (
+              <List edge="outset" hasDividers density="compact">
+                {inv.data.results.map((r: any) => (
+                  <ListItem
+                    key={r.name}
+                    startContent={<StatusDot variant={r.violations === 0 ? "success" : "error"} label={r.violations === 0 ? "Passed" : "Failed"} />}
+                    label={CHECKS[r.name] ?? sentence(r.name)}
+                    endContent={<Text hasTabularNumbers>{r.violations}</Text>}
+                  />
+                ))}
+              </List>
+            )}
+          </Block>
+        </div>
 
-        <Panel title="API process" className="lg:col-span-1">
-          {!s ? <Skeleton className="m-4 h-28" /> : (
-            <dl className="tnum divide-y text-sm">
-              {[
-                ["HTTP requests", num(s.api_process.requests)],
-                ["Avg request latency", s.api_process.avg_latency_ms == null ? "—" : `${s.api_process.avg_latency_ms} ms`],
-                ["Location pings ingested", num(s.api_process.location_pings)],
-                ["Open SSE connections", num(s.api_process.sse_connections)],
-                ["Rate-limited requests", num(s.api_process.rate_limited)],
-              ].map(([k, v]) => (
-                <div key={k} className="flex justify-between px-4 py-2"><dt className="text-muted-foreground">{k}</dt><dd className="font-medium">{v}</dd></div>
-              ))}
-              <p className="px-4 py-2 text-[11px] text-muted-foreground">{s.api_process.note} Full series at <a className="underline" href={`${API_URL}/metrics`} target="_blank" rel="noreferrer">/metrics</a>.</p>
-            </dl>
+        <Block title="Running processes">
+          {!s ? <Skeleton height={120} /> : (
+            <Table<Instance>
+              data={instances}
+              idKey="id"
+              density="compact"
+              columns={[
+                { key: "type", header: "Type", width: pixel(100) },
+                { key: "id", header: "Name", width: proportional(1, { minWidth: 180 }) },
+                { key: "status", header: "State", width: pixel(110), renderCell: (i) => <HStack gap={2} vAlign="center"><StatusDot variant={i.status === "up" ? "success" : "warning"} label="" aria-hidden /><Text>{sentence(i.status)}</Text></HStack> },
+                { key: "work", header: "Work", width: proportional(2, { minWidth: 220 }) },
+                { key: "age_s", header: "Seen", align: "end", width: pixel(110), renderCell: (i) => <Text hasTabularNumbers>{i.age_s == null ? "–" : `${i.age_s} s ago`}</Text> },
+              ]}
+            />
           )}
-        </Panel>
+        </Block>
 
-        <Panel title="Payment webhook rejections (24h)" className="lg:col-span-1">
-          {!s ? <Skeleton className="m-4 h-28" /> : s.payment_rejections_24h.length === 0 ? <p className="px-4 py-6 text-center text-sm text-muted-foreground">No rejected webhooks.</p> : (
-            <ul className="divide-y text-sm">
-              {s.payment_rejections_24h.map((r: any) => (
-                <li key={r.reason} className="flex items-center justify-between px-4 py-2"><span className="font-mono text-xs">{r.reason}</span><span className="tnum">{r.n} <span className="text-xs text-muted-foreground">· {ago(r.last_at)}</span></span></li>
-              ))}
-            </ul>
+        <Block title="Job queues">
+          {!s ? <Skeleton height={120} /> : (
+            <Table
+              data={queues}
+              idKey="name"
+              density="compact"
+              columns={[
+                { key: "name", header: "Queue", width: proportional(1, { minWidth: 160 }) },
+                ...(["waiting", "active", "delayed", "failed", "completed"] as const).map((key) => ({
+                  key, header: sentence(key), align: "end" as const, width: pixel(110), renderCell: (q: any) => <Text hasTabularNumbers weight={key === "failed" && q[key] > 0 ? "bold" : "normal"}>{num(q[key])}</Text>,
+                })),
+              ]}
+            />
           )}
-        </Panel>
+          {failures.map((f: any) => <Text key={f.id} type="supporting" display="block">Failed: {f.name} after {f.attempts} attempts. {f.reason}</Text>)}
+        </Block>
 
-        <Panel
-          title="Correctness invariants"
-          className="lg:col-span-1"
-          action={<Button variant="ghost" size="icon-sm" onClick={() => inv.refetch()} aria-label="Re-run invariant queries"><RefreshCw className={cn("size-3.5", inv.isFetching && "animate-spin")} /></Button>}
-        >
-          {!inv.data ? <Skeleton className="m-4 h-28" /> : (
-            <ul className="divide-y text-sm">
-              {inv.data.results.map((r: any) => (
-                <li key={r.name} className="flex items-center gap-2 px-4 py-2">
-                  {r.violations === 0 ? <CheckCircle2 className="size-4 shrink-0 text-success" /> : <CircleX className="size-4 shrink-0 text-destructive" />}
-                  <span className="flex-1 text-[13px]">{r.name.replace(/_/g, " ")}</span>
-                  <span className={cn("tnum font-mono text-xs", r.violations ? "text-destructive" : "text-muted-foreground")}>{r.violations}</span>
-                </li>
-              ))}
-              <li className="px-4 py-2 text-[11px] text-muted-foreground">SQL checks run live against PostgreSQL. Every count must be zero.</li>
-            </ul>
-          )}
-        </Panel>
-      </div>
-    </AppShell>
+        <div className="grid gap-10 lg:grid-cols-2">
+          <Block title="Traffic">
+            {!s ? <Skeleton height={160} /> : (
+              <VStack gap={2}>
+                <Line label="HTTP requests" value={num(s.api_process.requests)} />
+                <Line label="Average response time" value={s.api_process.avg_latency_ms == null ? "–" : `${s.api_process.avg_latency_ms} ms`} />
+                <Line label="Location pings" value={num(s.api_process.location_pings)} />
+                <Line label="Live streams open" value={num(s.api_process.sse_connections)} />
+                <Line label="Rate-limited requests" value={num(s.api_process.rate_limited)} />
+                <Line label="Events waiting to be published" value={num(s.outbox.backlog)} />
+                <Line label="Oldest waiting event" value={s.outbox.oldest_unpublished_s == null ? "–" : `${s.outbox.oldest_unpublished_s} s`} />
+                <Text type="supporting">Totals of all running API processes since each one started. Prometheus series are at <Link href={`${API_URL}/metrics`} target="_blank">/metrics</Link>.</Text>
+              </VStack>
+            )}
+          </Block>
+          <Block title="Rejected payment webhooks, last 24 hours">
+            {!s ? <Skeleton height={160} /> : !s.payment_rejections_24h.length ? <Text color="secondary">None.</Text> : (
+              <List edge="outset" hasDividers density="compact">
+                {s.payment_rejections_24h.map((r: any) => <ListItem key={r.reason} label={sentence(r.reason)} description={`Last ${ago(r.last_at)}`} endContent={<Text hasTabularNumbers>{r.n}</Text>} />)}
+              </List>
+            )}
+          </Block>
+        </div>
+      </VStack>
+    </OpsShell>
+  );
+}
+
+function Block({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <VStack gap={3} as="section" aria-label={title} className="min-w-0">
+      <HStack hAlign="between" vAlign="center">
+        <Heading level={2}>{title}</Heading>
+        {action}
+      </HStack>
+      {children}
+    </VStack>
   );
 }

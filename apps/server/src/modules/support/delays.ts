@@ -1,3 +1,4 @@
+import { config } from '../../config';
 /** Delay classification from real timestamps and dispatch events only. */
 export type DelayCategory =
   | 'PAYMENT_PENDING' | 'RESTAURANT_ACCEPTANCE_DELAY' | 'RESTAURANT_PREPARATION_DELAY' | 'NO_RIDERS_AVAILABLE'
@@ -35,6 +36,8 @@ export type DelayResult = {
 const T = { payment: 5, accept: 5, prepGrace: 5, assign: 4, pickupGrace: 8, deliveryGrace: 10, offline: 1 };
 const mins = (a?: string | Date | null, b?: number | string | Date | null) =>
   a ? ((b ? new Date(b).getTime() : Date.now()) - new Date(a).getTime()) / 60_000 : null;
+/** Expected ride from the restaurant to the customer at 22 km/h; trip_m is the straight-line distance. */
+const rideMinutes = (trip_m?: number | null) => (trip_m ? (trip_m * config.ROAD_FACTOR) / 1000 / 22 * 60 : 15);
 const iso = (d?: string | Date | null) => (d ? new Date(d).toISOString() : null);
 
 export function classifyDelay(i: DelayInput): DelayResult {
@@ -45,12 +48,12 @@ export function classifyDelay(i: DelayInput): DelayResult {
   };
   const r = (category: DelayCategory, late: boolean, confidence: number, evidence: string[], suggested_action: string): DelayResult =>
     ({ category, late, confidence, evidence, timestamps, suggested_action });
-  const fmt = (m: number) => `${m.toFixed(1)} min`;
+  const fmt = (m: number) => (m < 1 ? 'less than a minute' : m < 60 ? `${m.toFixed(1)} min` : `${Math.floor(m / 60)} h ${Math.floor(m % 60)} min`);
 
   if (i.status === 'CANCELLED') return r('INSUFFICIENT_DATA', false, 1, ['Order was cancelled.'], 'None.');
   if (i.status === 'DELIVERED') {
     const total = mins(i.created_at, i.delivered_at ?? undefined)!;
-    const expected = i.prep_minutes + T.accept + T.assign + (i.trip_m ? (i.trip_m * 1.35) / 1000 / 22 * 60 : 15) + T.deliveryGrace;
+    const expected = i.prep_minutes + T.accept + T.assign + rideMinutes(i.trip_m) + T.deliveryGrace;
     return total <= expected
       ? r('ON_TIME', false, 0.9, [`Delivered in ${fmt(total)} (budget ${fmt(expected)}).`], 'None.')
       : r('DELIVERY_DELAY', true, 0.6, [`Delivered in ${fmt(total)}, over the ${fmt(expected)} budget.`], 'Review the slowest stage in the timeline.');
@@ -99,7 +102,7 @@ export function classifyDelay(i: DelayInput): DelayResult {
   }
   if (i.status === 'PICKED_UP') {
     const w = mins(i.picked_up_at, now)!;
-    const expected = (i.trip_m ? (i.trip_m * 1.35) / 1000 / 22 * 60 : 15) + T.deliveryGrace;
+    const expected = rideMinutes(i.trip_m) + T.deliveryGrace;
     return w > expected
       ? r('DELIVERY_DELAY', true, 0.7, [`Picked up ${fmt(w)} ago; expected ~${fmt(expected)} including grace.`], 'Check rider route; inform the customer.')
       : r('ON_TIME', false, 0.85, [`On the way for ${fmt(w)} of ~${fmt(expected)}.`], 'None.');

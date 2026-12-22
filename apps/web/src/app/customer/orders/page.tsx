@@ -1,11 +1,16 @@
 "use client";
 
-import Link from "next/link";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Heading } from "@astryxdesign/core/Heading";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
-import { ReceiptText } from "lucide-react";
+import { ErrorState, StatusBadge } from "@/components/common/status";
 import { CustomerShell } from "@/components/customer/customer-shell";
-import { EmptyState, ErrorState, StatusPill } from "@/components/common/status";
-import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { money, shortId } from "@/lib/format";
 import { useRoleSession } from "@/lib/session";
@@ -13,34 +18,44 @@ import { useRoleSession } from "@/lib/session";
 export default function Orders() {
   const token = useRoleSession("CUSTOMER").session!.token;
   const q = useQuery({ queryKey: ["my-orders"], queryFn: () => api("/api/orders?limit=50", { token }), refetchInterval: 8000 });
+  const orders: any[] | undefined = q.data?.orders;
   return (
     <CustomerShell>
-      <main className="mx-auto max-w-3xl px-4 py-6">
-        <h1 className="mb-4 text-xl font-semibold tracking-tight">Your orders</h1>
+      <VStack gap={4} maxWidth={800} className="mx-auto w-full px-4 py-6">
+        <Heading level={1} type="display-3">Your orders</Heading>
         {q.error && <ErrorState error={q.error} onRetry={() => q.refetch()} />}
-        {q.isLoading && <div className="space-y-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-16 rounded-xl" />)}</div>}
-        {q.data?.orders.length === 0 && (
-          <EmptyState icon={ReceiptText} title="No orders yet"><Link href="/customer" className="text-brand underline-offset-2 hover:underline">Browse restaurants</Link> to place your first order.</EmptyState>
+        {q.isLoading && Array.from({ length: 4 }, (_, i) => <Skeleton key={i} height={64} />)}
+        {orders?.length === 0 && (
+          <EmptyState title="No orders yet" description="Your orders appear here once you place one." actions={<Button variant="primary" label="Browse restaurants" href="/customer" />} />
         )}
-        {q.data?.orders.length > 0 && (
-          <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-            {q.data.orders.map((o: any) => (
-              <li key={o.id}>
-                <Link href={`/customer/orders/${o.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{o.restaurant.name}</p>
-                    <p className="tnum truncate text-xs text-muted-foreground">
-                      #{shortId(o.id)} · {new Date(o.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} · {o.items?.map((i: any) => `${i.quantity}× ${i.name}`).join(", ")}
-                    </p>
-                  </div>
-                  <span className="tnum text-sm">{money(o.total)}</span>
-                  <StatusPill status={o.status} />
-                </Link>
-              </li>
-            ))}
-          </ul>
+        {!!orders?.length && (
+          <Card padding={4}>
+            <List edge="outset" hasDividers>
+              {orders.map((o) => (
+                <ListItem
+                  key={o.id}
+                  href={`/customer/orders/${o.id}`}
+                  label={o.restaurant.name}
+                  description={
+                    <VStack gap={0}>
+                      <Text type="supporting" maxLines={1}>{o.items?.map((i: any) => `${i.quantity} × ${i.name}`).join(", ")}</Text>
+                      <Text type="supporting" hasTabularNumbers>
+                        {new Date(o.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}, #{shortId(o.id)}
+                      </Text>
+                    </VStack>
+                  }
+                  endContent={
+                    <HStack gap={3} vAlign="center">
+                      <Text hasTabularNumbers>{money(o.total)}</Text>
+                      <StatusBadge status={o.status} />
+                    </HStack>
+                  }
+                />
+              ))}
+            </List>
+          </Card>
         )}
-      </main>
+      </VStack>
     </CustomerShell>
   );
 }

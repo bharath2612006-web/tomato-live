@@ -48,7 +48,8 @@ test("customer orders and pays, kitchen prepares, rider delivers, everyone sees 
   // Eval riders start ONLINE; only toggle if the page (after loading) says offline.
   const toggle = riderPage.getByRole("switch", { name: /Go (online|offline)/ });
   await expect(toggle).toBeVisible();
-  if ((await toggle.getAttribute("aria-label")) === "Go online") await toggle.click();
+  await expect(toggle).toBeEnabled();
+  if (!(await toggle.isChecked())) await toggle.click();
   await expect(riderPage.getByText(/Location sent/)).toBeVisible();
 
   // 3. Kitchen sees the paid order arrive in real time, accepts, marks ready.

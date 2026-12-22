@@ -29,7 +29,7 @@ const RIDERS = [
 ] as const;
 
 const CUSTOMERS = [
-  ['asha@demo.tomato.live', 'Asha Menon', 'Flat 402, Brigade Gardens, Ulsoor', 12.9822, 77.6190],
+  ['asha@demo.tomato.live', 'Asha Menon', 'Flat 402, Brigade Gardens, Ulsoor', 12.9808, 77.6262],
   ['vikram@demo.tomato.live', 'Vikram Iyer', '12 MG Road, Ashok Nagar', 12.9755, 77.6060],
 ] as const;
 

@@ -1,79 +1,56 @@
-import { cn } from "@/lib/utils";
+import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { HStack } from "@astryxdesign/core/Stack";
+import { StatusDot, type StatusDotVariant } from "@astryxdesign/core/StatusDot";
+import { Text } from "@astryxdesign/core/Text";
 import type { SseStatus } from "@/lib/sse";
 
-export const ORDER_STATUSES = ["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED"] as const;
-
-const STATUS_STYLE: Record<string, string> = {
-  PLACED: "bg-muted text-foreground",
-  ACCEPTED: "bg-info-soft text-info",
-  READY: "bg-warning-soft text-warning",
-  PICKED_UP: "bg-brand-soft text-brand",
-  DELIVERED: "bg-success-soft text-success",
-  CANCELLED: "bg-muted text-muted-foreground line-through decoration-1",
-  PAID: "bg-success-soft text-success",
-  PENDING: "bg-warning-soft text-warning",
-  FAILED: "bg-brand-soft text-destructive",
-  REFUNDED: "bg-muted text-muted-foreground",
+const STATUS: Record<string, [label: string, variant: BadgeVariant]> = {
+  PLACED: ["Placed", "neutral"],
+  ACCEPTED: ["Preparing", "blue"],
+  READY: ["Ready", "yellow"],
+  PICKED_UP: ["Picked up", "purple"],
+  DELIVERED: ["Delivered", "green"],
+  CANCELLED: ["Cancelled", "neutral"],
+  PAID: ["Paid", "green"],
+  PENDING: ["Payment pending", "yellow"],
+  FAILED: ["Payment failed", "red"],
+  REFUNDED: ["Refunded", "neutral"],
 };
 
-export const STATUS_LABEL: Record<string, string> = {
-  PLACED: "Placed",
-  ACCEPTED: "Accepted",
-  READY: "Ready",
-  PICKED_UP: "Picked up",
-  DELIVERED: "Delivered",
-  CANCELLED: "Cancelled",
+export const statusLabel = (status: string) => STATUS[status]?.[0] ?? status.replace(/_/g, " ").toLowerCase();
+
+export function StatusBadge({ status }: { status: string }) {
+  return <Badge className="shrink-0" label={statusLabel(status)} variant={STATUS[status]?.[1] ?? "neutral"} />;
+}
+
+const LIVE: Record<SseStatus, [string, StatusDotVariant]> = {
+  idle: ["Idle", "neutral"],
+  connecting: ["Connecting", "warning"],
+  open: ["Live", "success"],
+  reconnecting: ["Reconnecting", "warning"],
+  closed: ["Closed", "neutral"],
+  error: ["Disconnected", "error"],
 };
 
-export function StatusPill({ status, className, children }: { status: string; className?: string; children?: React.ReactNode }) {
+export function LiveStatus({ status }: { status: SseStatus }) {
+  const [label, variant] = LIVE[status];
   return (
-    <span className={cn("inline-flex h-5 items-center rounded-md px-1.5 text-[11px] font-medium whitespace-nowrap", STATUS_STYLE[status] ?? "bg-muted", className)}>
-      {children ?? STATUS_LABEL[status] ?? status.replace(/_/g, " ").toLowerCase()}
-    </span>
-  );
-}
-
-export function LiveDot({ status, label = true }: { status: SseStatus; label?: boolean }) {
-  const map: Record<SseStatus, [string, string]> = {
-    idle: ["bg-border", "Idle"],
-    connecting: ["bg-warning", "Connecting"],
-    open: ["bg-success", "Live"],
-    reconnecting: ["bg-warning", "Reconnecting"],
-    closed: ["bg-muted-foreground", "Closed"],
-    error: ["bg-destructive", "Disconnected"],
-  };
-  const [c, t] = map[status];
-  return (
-    <span className="inline-flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium text-muted-foreground" role="status" aria-live="polite">
-      <span className="relative flex size-2">
-        {status === "open" && <span className={cn("pulse-ring absolute inset-0 rounded-full", c)} />}
-        <span className={cn("relative size-2 rounded-full", c)} />
-      </span>
-      {label && <span className="hidden sm:inline">{t}</span>}
-    </span>
-  );
-}
-
-export function EmptyState({ icon: Icon, title, children, className }: { icon?: React.ComponentType<{ className?: string }>; title: string; children?: React.ReactNode; className?: string }) {
-  return (
-    <div className={cn("flex flex-col items-center justify-center gap-2 px-6 py-10 text-center", className)}>
-      {Icon && <Icon className="size-5 text-muted-foreground" />}
-      <p className="text-sm font-medium">{title}</p>
-      {children && <div className="max-w-sm text-sm text-muted-foreground">{children}</div>}
-    </div>
+    <HStack gap={1.5} vAlign="center" role="status" aria-live="polite">
+      <StatusDot variant={variant} label={label} isPulsing={status === "open"} aria-hidden />
+      <Text type="supporting">{label}</Text>
+    </HStack>
   );
 }
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   return (
-    <div className="flex flex-col items-center gap-2 px-6 py-10 text-center" role="alert">
-      <p className="text-sm font-medium text-destructive">Couldn&apos;t load this</p>
-      <p className="max-w-sm text-sm text-muted-foreground">{(error as Error)?.message ?? "Unknown error"}</p>
-      {onRetry && (
-        <button onClick={onRetry} className="mt-1 rounded-md border px-2.5 py-1 text-sm hover:bg-muted">
-          Retry
-        </button>
-      )}
-    </div>
+    <EmptyState
+      role="alert"
+      title="This didn't load"
+      description={(error as Error)?.message ?? "Unknown error"}
+      actions={onRetry && <Button label="Try again" onClick={onRetry} />}
+    />
   );
 }

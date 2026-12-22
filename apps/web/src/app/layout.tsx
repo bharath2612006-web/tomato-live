@@ -1,11 +1,9 @@
-import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import { Providers } from "@/components/providers";
-import "maplibre-gl/dist/maplibre-gl.css";
+import "./layers.css";
 import "./globals.css";
-
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+import type { Metadata, Viewport } from "next";
+import { cookies } from "next/headers";
+import { Providers } from "@/components/providers";
+import { MODE_COOKIE } from "@/lib/mode-cookie";
 
 export const metadata: Metadata = {
   title: { default: "Tomato Live", template: "%s · Tomato Live" },
@@ -13,17 +11,14 @@ export const metadata: Metadata = {
   icons: { icon: "/favicon.svg" },
 };
 
-export const viewport: Viewport = {
-  themeColor: "#f8f8f7",
-  width: "device-width",
-  initialScale: 1,
-};
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const mode = (await cookies()).get(MODE_COOKIE)?.value === "dark" ? "dark" : "light";
   return (
-    <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="min-h-full">
-        <Providers>{children}</Providers>
+    <html lang="en" data-theme={mode} suppressHydrationWarning>
+      <body>
+        <Providers mode={mode}>{children}</Providers>
       </body>
     </html>
   );

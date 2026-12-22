@@ -32,7 +32,8 @@ const browser = await chromium.launch({ args: ["--use-angle=metal", "--enable-gp
 async function pageAs(role, acct, viewport) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, colorScheme: "light" });
   const session = { token: acct.token, user: { id: acct.user.id, role, name: acct.user.name }, expires_at: Date.now() + 3600_000 };
-  await ctx.addInitScript((s) => { localStorage.setItem("tomato.sessions.v1", JSON.stringify(s)); localStorage.setItem("theme", "light"); }, { [role]: session });
+  await ctx.addInitScript((s) => { localStorage.setItem("tomato.sessions.v1", JSON.stringify(s)); }, { [role]: session });
+  await ctx.addCookies([{ name: "tl_mode", value: "light", url: WEB }]);
   const page = await ctx.newPage();
   // Track base-map tile traffic so screenshots wait for a fully drawn map instead of a guessed delay.
   page.tiles = { inflight: 0, loaded: 0, lastChange: Date.now() };
@@ -66,8 +67,8 @@ try {
   const rider = await pageAs("RIDER", ravi, PHONE);
   await rider.goto(WEB + "/rider");
   const toggle = rider.getByRole("switch", { name: /Go online|Go offline/ });
-  await toggle.waitFor();
-  if ((await toggle.getAttribute("aria-label")) === "Go online") await toggle.click();
+  await rider.waitForFunction(() => document.querySelector("[role=switch]:not(:disabled):not([aria-disabled=true])"));
+  if (!(await toggle.isChecked())) await toggle.click();
   await rider.getByText(/Location sent/).waitFor({ timeout: 30_000 });
 
   // 2) Real order: Asha -> Indiranagar Biryani, paid through the signed mock webhook.

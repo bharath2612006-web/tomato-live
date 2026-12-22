@@ -10,28 +10,24 @@
     "lint": "tsc --noEmit",
     "test:e2e": "playwright test",
     "predev": "node scripts/copy-maplibre-worker.mjs",
-    "prebuild": "node scripts/copy-maplibre-worker.mjs"
+    "prebuild": "node scripts/copy-maplibre-worker.mjs",
+    "theme": "astryx theme build src/themes/tomato/tomatoTheme.ts"
   },
   "dependencies": {
-    "@base-ui/react": "^1.10.0",
+    "@astryxdesign/core": "0.7.33",
+    "@astryxdesign/theme-neutral": "0.7.33",
+    "@stylexjs/stylex": "^0.19.2",
     "@tanstack/react-query": "^5.108.9",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "cn": "^0.5.2",
     "lucide-react": "^1.94.0",
     "maplibre-gl": "^6.23.0",
     "motion": "^15.0.3",
     "next": "16.5.3",
-    "next-themes": "^0.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "recharts": "^3.11.3",
-    "shadcn": "^4.24.1",
-    "sonner": "^2.0.8",
-    "tailwind-merge": "^3.7.3",
-    "tw-animate-css": "^1.5.0"
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "0.7.33",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",

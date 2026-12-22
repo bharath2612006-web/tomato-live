@@ -1,10 +1,12 @@
 "use client";
 
-import { animate, useMotionValue, useTransform, motion } from "motion/react";
+import { StatusDot, type StatusDotVariant } from "@astryxdesign/core/StatusDot";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { animate, motion, useMotionValue, useTransform } from "motion/react";
 import { useEffect } from "react";
-import { cn } from "@/lib/utils";
 
-/** Number that eases between real values (no fabricated intermediate data). */
+/** Number that eases between real values. */
 export function AnimatedNumber({ value, digits = 0, suffix = "" }: { value: number | null | undefined; digits?: number; suffix?: string }) {
   const mv = useMotionValue(value ?? 0);
   const text = useTransform(mv, (v) => `${v.toLocaleString("en-IN", { maximumFractionDigits: digits, minimumFractionDigits: digits })}${suffix}`);
@@ -13,33 +15,27 @@ export function AnimatedNumber({ value, digits = 0, suffix = "" }: { value: numb
     const c = animate(mv, value, { duration: 0.5, ease: "easeOut" });
     return () => c.stop();
   }, [value, mv]);
-  if (value == null) return <span>—</span>;
+  if (value == null) return "–";
   return <motion.span>{text}</motion.span>;
 }
 
-export function Metric({ label, value, digits, suffix, hint, tone, className }: {
+/** One figure in a strip of figures. `alert` marks a value that needs attention. */
+export function Metric({ label, value, digits, suffix, hint, alert }: {
   label: string;
   value: number | null | undefined;
   digits?: number;
   suffix?: string;
-  hint?: React.ReactNode;
-  tone?: "default" | "good" | "warn" | "bad";
-  className?: string;
+  hint?: string;
+  alert?: Exclude<StatusDotVariant, "neutral" | "accent"> | false;
 }) {
   return (
-    <div className={cn("min-w-0 px-4 py-3", className)}>
-      <div className="truncate text-xs text-muted-foreground">{label}</div>
-      <div
-        className={cn(
-          "tnum mt-0.5 text-xl font-semibold tracking-tight",
-          tone === "good" && "text-success",
-          tone === "warn" && "text-warning",
-          tone === "bad" && "text-destructive",
-        )}
-      >
-        <AnimatedNumber value={value} digits={digits} suffix={suffix} />
-      </div>
-      {hint && <div className="tnum mt-0.5 truncate text-[11px] text-muted-foreground">{hint}</div>}
-    </div>
+    <VStack gap={0} className="min-w-0">
+      <Text type="supporting" maxLines={1}>{label}</Text>
+      <HStack gap={2} vAlign="center">
+        <Text type="large" weight="semibold" hasTabularNumbers><AnimatedNumber value={value} digits={digits} suffix={suffix} /></Text>
+        {alert && <StatusDot variant={alert} label={alert === "success" ? "OK" : "Needs attention"} />}
+      </HStack>
+      {hint && <Text type="supporting" size="xsm" maxLines={1} hasTabularNumbers>{hint}</Text>}
+    </VStack>
   );
 }

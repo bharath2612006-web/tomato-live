@@ -4,7 +4,7 @@ export type NavItem = { href: string; label: string; icon: LucideIcon; exact?: b
 
 export const OPS_NAV: NavItem[] = [
   { href: "/ops", label: "Command center", icon: LayoutGrid, exact: true },
-  { href: "/ops/delays", label: "Delays & AI support", icon: MessageSquareWarning },
+  { href: "/ops/delays", label: "Delays and support", icon: MessageSquareWarning },
   { href: "/ops/sim", label: "Simulation lab", icon: FlaskConical },
   { href: "/ops/system", label: "System health", icon: Activity },
 ];

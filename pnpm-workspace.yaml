@@ -7,3 +7,10 @@ allowBuilds:
   "@node-rs/argon2": true
   sharp: true
   unrs-resolver: true
+  # Their install scripts only print a reminder to run `astryx init`.
+  "@astryxdesign/cli": false
+  "@astryxdesign/core": false
+minimumReleaseAgeExclude:
+  - "@astryxdesign/cli@0.7.33"
+  - "@astryxdesign/core@0.7.33"
+  - "@astryxdesign/theme-neutral@0.7.33"

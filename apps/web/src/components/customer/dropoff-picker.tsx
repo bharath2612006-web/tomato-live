@@ -2,10 +2,8 @@
 
 import * as maplibregl from "maplibre-gl";
 import { useEffect, useRef } from "react";
-import { MapCanvas, fitTo, useMap } from "@/components/map/map-canvas";
+import { MapCanvas, fitTo, useMap, type P } from "@/components/map/map-canvas";
 import { homeEl, restaurantEl } from "@/components/map/markers";
-
-type P = { lat: number; lng: number };
 
 function Pins({ restaurant, value, onChange }: { restaurant: P; value: P; onChange: (p: P) => void }) {
   const map = useMap()!;
@@ -15,7 +13,7 @@ function Pins({ restaurant, value, onChange }: { restaurant: P; value: P; onChan
 
   useEffect(() => {
     const r = new maplibregl.Marker({ element: restaurantEl("Restaurant") }).setLngLat([restaurant.lng, restaurant.lat]).addTo(map);
-    const h = new maplibregl.Marker({ element: homeEl(), draggable: true }).setLngLat([value.lng, value.lat]).addTo(map);
+    const h = new maplibregl.Marker({ element: homeEl(), anchor: "bottom", draggable: true }).setLngLat([value.lng, value.lat]).addTo(map);
     h.on("dragend", () => {
       const ll = h.getLngLat();
       cb.current({ lat: ll.lat, lng: ll.lng });
@@ -40,7 +38,7 @@ function Pins({ restaurant, value, onChange }: { restaurant: P; value: P; onChan
 
 export function DropoffPicker(props: { restaurant: P; value: P; onChange: (p: P) => void }) {
   return (
-    <MapCanvas className="h-48 rounded-lg border" center={props.value} zoom={13}>
+    <MapCanvas className="relative h-48 rounded-md border border-border" center={props.value} zoom={13}>
       <Pins {...props} />
     </MapCanvas>
   );

@@ -1,54 +1,79 @@
 "use client";
 
-import Link from "next/link";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Grid } from "@astryxdesign/core/Grid";
+import { Heading } from "@astryxdesign/core/Heading";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
+import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
+import { Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, CircleX, Download, Loader2, Map as MapIcon, Pause, Play, RotateCcw, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { toast } from "sonner";
-import { AppShell } from "@/components/shell/app-shell";
-import { LiveDot } from "@/components/common/status";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CartesianGrid, Legend, Line as Series, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Line } from "@/components/common/line";
+import { Metric } from "@/components/common/metric";
+import { LiveStatus } from "@/components/common/status";
+import { BENGALURU } from "@/components/map/map-canvas";
+import { OpsShell } from "@/components/shell/ops-shell";
 import { API_URL, api, type ApiError } from "@/lib/api";
-import { ago, num } from "@/lib/format";
+import { ago, num, sentence } from "@/lib/format";
+import { useNotify } from "@/lib/notify";
 import { useRoleSession } from "@/lib/session";
 import { useEventStream } from "@/lib/sse";
-import { cn } from "@/lib/utils";
 
 type Preset = { id: string; label: string; description: string; [k: string]: any };
 type Field = { key: string; label: string; min: number; max: number; step?: number; unit?: string; pct?: boolean };
+type Point = { t: number; created: number; assigned: number; delivered: number; waiting: number };
+
 const FIELDS: Field[] = [
   { key: "riders", label: "Riders", min: 1, max: 500 },
   { key: "orders", label: "Orders", min: 1, max: 2000 },
   { key: "restaurants", label: "Restaurants", min: 1, max: 100 },
   { key: "customers", label: "Customers", min: 1, max: 1000 },
-  { key: "riderCapacity", label: "Rider capacity", min: 1, max: 5 },
-  { key: "durationSec", label: "Arrival window", min: 5, max: 900, unit: "s" },
-  { key: "riderSpeedMps", label: "Rider speed (sim)", min: 1, max: 200, unit: "m/s" },
-  { key: "acceptProbability", label: "Offer acceptance", min: 0, max: 1, step: 0.05, pct: true },
-  { key: "paymentSuccessProbability", label: "Payment success", min: 0, max: 1, step: 0.05, pct: true },
-  { key: "riderOfflineProbability", label: "Rider goes offline", min: 0, max: 1, step: 0.05, pct: true },
-  { key: "radiusM", label: "Spread radius", min: 200, max: 15000, step: 100, unit: "m" },
-  { key: "seed", label: "Seed", min: 0, max: 1_000_000 },
+  { key: "riderCapacity", label: "Orders per rider", min: 1, max: 5 },
+  { key: "durationSec", label: "Orders arrive over", min: 5, max: 900, unit: "s" },
+  { key: "riderSpeedMps", label: "Rider speed", min: 1, max: 200, unit: "m/s" },
+  { key: "acceptProbability", label: "Offers accepted", min: 0, max: 1, pct: true },
+  { key: "paymentSuccessProbability", label: "Payments succeed", min: 0, max: 1, pct: true },
+  { key: "riderOfflineProbability", label: "Riders go offline", min: 0, max: 1, pct: true },
+  { key: "radiusM", label: "Area radius", min: 200, max: 15000, step: 100, unit: "m" },
+  { key: "seed", label: "Random seed", min: 0, max: 1_000_000 },
 ];
+const SERIES = [
+  ["created", "Created", "var(--color-data-neutral)"],
+  ["assigned", "Assigned", "var(--color-data-categorical-blue)"],
+  ["delivered", "Delivered", "var(--color-data-categorical-green)"],
+  ["waiting", "Waiting for a free rider", "var(--color-data-categorical-orange)"],
+] as const;
+const tick = { fontSize: 12, fill: "var(--color-text-secondary)" };
+const percentiles = (x: any, unit: string) => `${x.p50 ?? "–"} / ${x.p95 ?? "–"} / ${x.p99 ?? "–"} ${unit}`;
+
+/** A check that needs probes says nothing until the scenario has sent some. */
+const probe = (n: number, of: number, ok: boolean): [string, boolean | null] => (of ? [`${n} of ${of}`, ok] : ["Not tested", null]);
 
 export default function SimLab() {
   const token = useRoleSession("ADMIN").session!.token;
+  const notify = useNotify();
   const presets = useQuery({ queryKey: ["sim-presets"], queryFn: () => api<{ defaults: any; presets: Preset[] }>("/api/sim/presets", { token }) });
   const runs = useQuery({ queryKey: ["sim-runs"], queryFn: () => api("/api/sim/runs", { token }), refetchInterval: 5000 });
   const [presetId, setPresetId] = useState("quick");
   const [values, setValues] = useState<Record<string, number>>({});
   const [prep, setPrep] = useState<[number, number]>([3, 8]);
-  const [center, setCenter] = useState({ lat: 12.9716, lng: 77.5946 });
+  const [center, setCenter] = useState(BENGALURU);
   const [runId, setRunId] = useState<string | null>(null);
   const [run, setRun] = useState<any>(null);
-  const [series, setSeries] = useState<Array<{ t: number; created: number; assigned: number; delivered: number; waiting: number }>>([]);
+  const [series, setSeries] = useState<Point[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
 
   const preset = presets.data?.presets.find((p) => p.id === presetId);
-  // When the page attaches to an existing run, show that run's scenario and parameters, not the default preset.
+  // When the page attaches to an existing run, show that run's scenario and settings, not the default preset.
   const attached = useRef<string | null>(null);
   useEffect(() => {
     if (run?.id && run.preset && attached.current !== run.id) {
@@ -61,7 +86,7 @@ export default function SimLab() {
     const d = { ...presets.data.defaults, ...preset, ...(run?.preset === presetId ? run?.overrides ?? {} : {}) };
     setValues(Object.fromEntries(FIELDS.map((f) => [f.key, d[f.key]])));
     setPrep(d.prepSeconds ?? [3, 8]);
-    setCenter(d.center ?? { lat: 12.9716, lng: 77.5946 });
+    setCenter(d.center ?? BENGALURU);
   }, [presetId, presets.data, run?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Attach to an active run on load.
@@ -77,7 +102,7 @@ export default function SimLab() {
         const pt = { t: m.data.elapsed_s, created: m.data.orders_created, assigned: m.data.orders_assigned, delivered: m.data.orders_delivered, waiting: m.data.waiting_for_capacity };
         // Joined mid-run: prepend the runner's sampled history so the chart covers the whole run.
         const first = s[0]?.t ?? Infinity;
-        const older = ((m.data.history ?? []) as typeof s).filter((h) => h.t < first);
+        const older = ((m.data.history ?? []) as Point[]).filter((h) => h.t < first);
         return [...older, ...s, pt].slice(-600);
       });
     }
@@ -89,284 +114,218 @@ export default function SimLab() {
 
   const status: string = run?.status ?? "idle";
   const active = status === "running" || status === "paused" || status === "queued";
-  const mtr = run?.metrics;
+  const m = run?.metrics;
 
-  async function start() {
-    setBusy("start");
+  async function act(key: string, fn: () => Promise<void>) {
+    setBusy(key);
     try {
-      const overrides: Record<string, unknown> = { ...values, prepSeconds: prep, center };
-      const r = await api("/api/sim/runs", { token, body: { preset: presetId, overrides } });
-      setSeries([]);
-      setRun(r);
-      setRunId(r.id);
-      toast.success(`Simulation ${r.id} queued`);
+      await fn();
     } catch (e) {
-      const err = e as ApiError;
-      toast.error(err.message);
-      if (err.code === "SIMULATION_RUNNING" && (err.details as any)?.run_id) setRunId((err.details as any).run_id);
+      notify.error(e);
+      const other = (e as ApiError).code === "SIMULATION_RUNNING" && ((e as ApiError).details as any)?.run_id;
+      if (other) setRunId(other);
     } finally {
       setBusy(null);
     }
   }
-  async function control(action: "pause" | "resume" | "stop") {
-    if (!runId) return;
-    setBusy(action);
-    try {
-      await api(`/api/sim/runs/${runId}/control`, { token, body: { action } });
-      if (action !== "stop") setRun((r: any) => ({ ...r, status: action === "pause" ? "paused" : "running" }));
-    } catch (e) {
-      toast.error((e as ApiError).message);
-    } finally {
-      setBusy(null);
-    }
-  }
-  async function reset() {
-    setBusy("reset");
-    try {
-      const r = await api("/api/sim/reset", { token, body: {} });
-      toast.success(`Removed ${r.deleted_orders} simulation orders and ${r.deleted_actors} simulation actors`);
-      setResetOpen(false);
-    } catch (e) {
-      toast.error((e as ApiError).message);
-    } finally {
-      setBusy(null);
-    }
-  }
-  async function download() {
-    if (!runId) return;
-    const res = await fetch(`${API_URL}/api/sim/runs/${runId}/report`, { headers: { authorization: `Bearer ${token}` } });
-    const blob = await res.blob();
+  const start = () => act("start", async () => {
+    const r = await api("/api/sim/runs", { token, body: { preset: presetId, overrides: { ...values, prepSeconds: prep, center } } });
+    setSeries([]);
+    setRun(r);
+    setRunId(r.id);
+  });
+  const control = (action: "pause" | "resume" | "stop") => act(action, async () => {
+    await api(`/api/sim/runs/${runId}/control`, { token, body: { action } });
+    if (action !== "stop") setRun((r: any) => ({ ...r, status: action === "pause" ? "paused" : "running" }));
+  });
+  const reset = () => act("reset", async () => {
+    const r = await api("/api/sim/reset", { token, body: {} });
+    setResetOpen(false);
+    notify.info(`Deleted ${r.deleted_orders} orders and ${r.deleted_actors} accounts`);
+  });
+  const download = () => act("download", async () => {
+    const report = await api(`/api/sim/runs/${runId}/report`, { token });
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
     a.download = `tomato-sim-${runId}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
-  }
+  });
 
-  const capacitySlots = (values.riders ?? 0) * (values.riderCapacity ?? 0);
-  const checks = useMemo(() => {
-    if (!mtr) return [];
-    return [
-      { label: "Double assignments", value: `${mtr.double_assignments}`, ok: mtr.double_assignments === 0 },
-      { label: "Capacity violations", value: `${mtr.capacity_violations} (max held ${mtr.max_rider_concurrent})`, ok: mtr.capacity_violations === 0 },
-      { label: "Extra wins from duplicate accepts", value: `${mtr.duplicate_accept_extra_success} / ${mtr.duplicate_accept_probes} probes`, ok: mtr.duplicate_accept_extra_success === 0 },
-      { label: "Late accepts rejected", value: `${mtr.late_accept_rejected} / ${mtr.late_accept_probes}`, ok: mtr.late_accept_rejected === mtr.late_accept_probes },
-      { label: "Bad webhooks rejected", value: `${mtr.webhook_probes_rejected ?? 0} / ${mtr.webhook_probes ?? 0}`, ok: (mtr.webhook_probes_rejected ?? 0) === (mtr.webhook_probes ?? 0) },
-      { label: "Idempotent retries matched", value: `${mtr.idempotent_replays_ok}`, ok: true },
-      ...(mtr.invariants ? [{ label: "Server invariant queries", value: mtr.invariants.ok ? "all zero" : mtr.invariants.results.filter((r: any) => r.violations).map((r: any) => r.name).join(", "), ok: mtr.invariants.ok }] : []),
-    ];
-  }, [mtr]);
+  const slots = (values.riders ?? 0) * (values.riderCapacity ?? 0);
+  const checks = useMemo<Array<[string, string, boolean | null]>>(() => (!m ? [] : [
+    ["Orders given to two riders", `${m.double_assignments}`, m.double_assignments === 0],
+    ["Riders over their limit", `${m.capacity_violations}, most carried ${m.max_rider_concurrent}`, m.capacity_violations === 0],
+    ["Repeated accepts that got a second order", ...probe(m.duplicate_accept_extra_success, m.duplicate_accept_probes, m.duplicate_accept_extra_success === 0)],
+    ["Late accepts refused", ...probe(m.late_accept_rejected, m.late_accept_probes, m.late_accept_rejected === m.late_accept_probes)],
+    ["Bad payment webhooks refused", ...probe(m.webhook_probes_rejected ?? 0, m.webhook_probes ?? 0, m.webhook_probes_rejected === m.webhook_probes)],
+    ...(m.invariants ? [["Database checks", m.invariants.ok ? "All zero" : m.invariants.results.filter((r: any) => r.violations).map((r: any) => sentence(r.name)).join(", "), m.invariants.ok] as [string, string, boolean]] : []),
+  ]), [m]);
+
+  const field = (f: Field) => (
+    <NumberInput
+      key={f.key}
+      size="sm"
+      label={f.label}
+      units={f.pct ? "%" : f.unit}
+      min={f.pct ? 0 : f.min}
+      max={f.pct ? 100 : f.max}
+      step={f.pct ? 5 : f.step ?? 1}
+      isDisabled={active}
+      value={values[f.key] == null ? null : f.pct ? Math.round(values[f.key]! * 100) : values[f.key]!}
+      onChange={(v) => v != null && setValues((cur) => ({ ...cur, [f.key]: f.pct ? v / 100 : v }))}
+    />
+  );
 
   return (
-    <AppShell
+    <OpsShell
       title="Simulation lab"
-      subtitle="Runs through the public API and the real dispatch worker"
-      status={runId ? <LiveDot status={streamStatus} /> : undefined}
-      actions={
-        <Link href="/ops" className="hidden h-8 items-center gap-1.5 rounded-lg border bg-card px-2.5 text-sm font-medium hover:bg-muted sm:inline-flex"><MapIcon className="size-3.5" /> Watch on map</Link>
-      }
+      status={runId ? <LiveStatus status={streamStatus} /> : undefined}
+      actions={<Button size="sm" label="Watch on the map" href="/ops" />}
     >
-      <div className="mx-auto grid max-w-[1400px] gap-4 p-4 sm:p-6 xl:grid-cols-[380px_1fr]">
-        <aside className="space-y-4">
-          <section className="rounded-xl border bg-card" aria-labelledby="presets-h">
-            <h2 id="presets-h" className="border-b px-4 py-3 text-sm font-semibold">Scenario</h2>
-            <div className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-1" role="radiogroup" aria-label="Simulation presets">
-              {presets.data?.presets.map((p) => (
-                <button key={p.id} role="radio" aria-checked={presetId === p.id} onClick={() => setPresetId(p.id)} disabled={active} className={cn("bg-card px-4 py-2.5 text-left hover:bg-muted/50 disabled:opacity-60", presetId === p.id && "bg-brand-soft/60 hover:bg-brand-soft/60")}>
-                  <p className={cn("text-sm font-medium", presetId === p.id && "text-brand")}>{p.label}</p>
-                  <p className="text-xs text-muted-foreground">{p.description}</p>
-                </button>
-              ))}
-            </div>
-          </section>
+      <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[340px_minmax(0,1fr)]">
+        <VStack gap={6}>
+          <RadioList label="Scenario" value={presetId} onChange={setPresetId} isDisabled={active}>
+            {(presets.data?.presets ?? []).map((p) => <RadioListItem key={p.id} value={p.id} label={p.label} description={p.description} />)}
+          </RadioList>
 
-          <section className="rounded-xl border bg-card" aria-labelledby="params-h">
-            <h2 id="params-h" className="border-b px-4 py-3 text-sm font-semibold">Parameters</h2>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 p-4">
-              {FIELDS.map((f) => (
-                <label key={f.key} className="block text-xs">
-                  <span className="text-muted-foreground">{f.label}{f.unit && ` (${f.unit})`}{f.pct && " %"}</span>
-                  <input
-                    type="number"
-                    min={f.pct ? 0 : f.min}
-                    max={f.pct ? 100 : f.max}
-                    step={f.pct ? 5 : f.step ?? 1}
-                    disabled={active}
-                    value={values[f.key] == null ? "" : f.pct ? Math.round(values[f.key]! * 100) : values[f.key]}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.key]: f.pct ? Number(e.target.value) / 100 : Number(e.target.value) }))}
-                    className="tnum mt-0.5 h-8 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/40 disabled:opacity-60"
-                  />
-                </label>
-              ))}
-              <label className="block text-xs">
-                <span className="text-muted-foreground">Prep time min–max (s)</span>
-                <div className="mt-0.5 flex gap-1">
-                  {[0, 1].map((i) => (
-                    <input key={i} type="number" min={0} max={600} disabled={active} value={prep[i]} onChange={(e) => setPrep((p) => (i === 0 ? [Number(e.target.value), p[1]] : [p[0], Number(e.target.value)]))} aria-label={i === 0 ? "Minimum prep seconds" : "Maximum prep seconds"} className="tnum h-8 w-full rounded-md border bg-background px-2 text-sm disabled:opacity-60" />
-                  ))}
-                </div>
-              </label>
-              <label className="block text-xs">
-                <span className="text-muted-foreground">Centre lat, lng</span>
-                <div className="mt-0.5 flex gap-1">
-                  <input type="number" step={0.001} disabled={active} value={center.lat} onChange={(e) => setCenter((c) => ({ ...c, lat: Number(e.target.value) }))} aria-label="Centre latitude" className="tnum h-8 w-full rounded-md border bg-background px-1.5 text-sm disabled:opacity-60" />
-                  <input type="number" step={0.001} disabled={active} value={center.lng} onChange={(e) => setCenter((c) => ({ ...c, lng: Number(e.target.value) }))} aria-label="Centre longitude" className="tnum h-8 w-full rounded-md border bg-background px-1.5 text-sm disabled:opacity-60" />
-                </div>
-              </label>
-            </div>
-            <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-              Arrival rate ≈ <span className="tnum font-medium text-foreground">{values.durationSec ? ((values.orders ?? 0) / values.durationSec).toFixed(2) : "—"}</span> orders/s · <span className="tnum font-medium text-foreground">{num(capacitySlots)}</span> concurrent rider slots.
-              {(values.orders ?? 0) > capacitySlots && " Orders beyond that wait READY until capacity frees — expected, not a failure."}
-            </p>
-          </section>
+          <Collapsible trigger="Settings" defaultIsOpen={false}>
+            <VStack gap={4} paddingBlock={3}>
+              <Grid columns={2} gap={3}>
+                {FIELDS.map(field)}
+                {([0, 1] as const).map((i) => (
+                  <NumberInput key={i} size="sm" label={i === 0 ? "Shortest prep" : "Longest prep"} units="s" min={0} max={600} isDisabled={active} value={prep[i]} onChange={(v) => v != null && setPrep((cur) => (i === 0 ? [v, cur[1]] : [cur[0], v]))} />
+                ))}
+                {(["lat", "lng"] as const).map((k) => (
+                  <NumberInput key={k} size="sm" label={k === "lat" ? "Center latitude" : "Center longitude"} step={0.001} isDisabled={active} value={center[k]} onChange={(v) => v != null && setCenter((cur) => ({ ...cur, [k]: v }))} />
+                ))}
+              </Grid>
+            </VStack>
+          </Collapsible>
 
-          <div className="flex flex-wrap gap-2">
+          <Text color="secondary" hasTabularNumbers>
+            {values.durationSec ? `${((values.orders ?? 0) / values.durationSec).toFixed(1)} orders a second. ` : ""}
+            Riders can carry {num(slots)} orders at once.{(values.orders ?? 0) > slots && " Other orders wait until a rider is free. That is expected."}
+          </Text>
+
+          <HStack gap={2}>
             {!active ? (
-              <Button size="lg" className="flex-1" onClick={start} disabled={busy === "start" || !preset}>
-                {busy === "start" ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />} Start
-              </Button>
+              <StackItem size="fill"><Button variant="primary" size="lg" width="100%" label="Start simulation" isLoading={busy === "start"} isDisabled={!preset} onClick={start} /></StackItem>
             ) : (
               <>
-                {status === "paused" ? (
-                  <Button size="lg" className="flex-1" onClick={() => control("resume")} disabled={!!busy}><Play className="size-4" /> Resume</Button>
-                ) : (
-                  <Button size="lg" variant="outline" className="flex-1" onClick={() => control("pause")} disabled={!!busy || status === "queued"}><Pause className="size-4" /> Pause</Button>
-                )}
-                <Button size="lg" variant="destructive" onClick={() => control("stop")} disabled={!!busy}><Square className="size-4" /> Stop</Button>
+                <StackItem size="fill">
+                  {status === "paused"
+                    ? <Button variant="primary" size="lg" width="100%" label="Resume" isDisabled={!!busy} onClick={() => control("resume")} />
+                    : <Button size="lg" width="100%" label="Pause" isDisabled={!!busy || status === "queued"} onClick={() => control("pause")} />}
+                </StackItem>
+                <Button variant="destructive" size="lg" label="Stop" isDisabled={!!busy} onClick={() => control("stop")} />
               </>
             )}
-            <Button size="lg" variant="outline" onClick={() => setResetOpen(true)} disabled={active}><RotateCcw className="size-4" /> Reset sim data</Button>
-          </div>
-        </aside>
+          </HStack>
+          <Button variant="ghost" label="Delete simulation data" isDisabled={active} onClick={() => setResetOpen(true)} />
+        </VStack>
 
-        <div className="min-w-0 space-y-4">
-          <section className="rounded-xl border bg-card">
-            <div className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
-              <h2 className="text-sm font-semibold">{runId ? <>Run <span className="font-mono">{runId}</span></> : "No run yet"}</h2>
-              {runId && <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", status === "running" ? "bg-success-soft text-success" : status === "paused" ? "bg-warning-soft text-warning" : status === "failed" ? "bg-brand-soft text-destructive" : "bg-muted text-muted-foreground")}>{mtr?.phase && status === "running" ? mtr.phase : status}</span>}
-              {mtr && <span className="tnum text-xs text-muted-foreground">{mtr.elapsed_s}s elapsed · {mtr.throughput_rps} req/s measured</span>}
-              <div className="ml-auto">
-                {runId && !active && <Button size="sm" variant="outline" onClick={download}><Download className="size-3.5" /> Report (JSON)</Button>}
+        <VStack gap={8} className="min-w-0">
+          <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <Heading level={2} type="display-3">{runId ? presets.data?.presets.find((p) => p.id === run?.preset)?.label ?? "Run" : "No run yet"}</Heading>
+              {runId && <Badge label={sentence(m?.phase && status === "running" ? m.phase : status)} variant={status === "running" ? "success" : status === "failed" ? "error" : status === "paused" ? "warning" : "neutral"} />}
+              {m && <Text color="secondary" hasTabularNumbers>{m.elapsed_s} s, {m.throughput_rps} requests a second</Text>}
+            </HStack>
+            {runId && !active && <Button size="sm" label="Download report" isLoading={busy === "download"} onClick={download} />}
+          </HStack>
+
+          {!m ? (
+            <EmptyState title={runId ? "Waiting for the run to start" : "Start a scenario"} description={runId ? undefined : "It creates riders, restaurants and customers, then places, pays for and delivers orders through the public API."} />
+          ) : (
+            <>
+              <Grid columns={{ minWidth: 112, max: 4 }} gap={4}>
+                <Metric label="Created" value={m.orders_created} />
+                <Metric label="Paid" value={m.payments_verified} />
+                <Metric label="Food ready" value={m.orders_ready} />
+                <Metric label="Assigned" value={m.orders_assigned} />
+                <Metric label="Picked up" value={m.orders_picked_up} />
+                <Metric label="Delivered" value={m.orders_delivered} />
+                <Metric label="Waiting" value={m.waiting_for_capacity} />
+                <Metric label="Shared trips" value={m.batched_assignments} />
+              </Grid>
+
+              <div className="h-64" role="img" aria-label="Orders created, assigned, delivered and waiting over time">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={series.length ? series : m.history ?? []} margin={{ left: 0, right: 16, top: 4 }}>
+                    <CartesianGrid stroke="var(--color-border)" vertical={false} />
+                    <XAxis dataKey="t" unit=" s" tick={tick} axisLine={false} tickLine={false} minTickGap={40} />
+                    <YAxis tick={tick} axisLine={false} tickLine={false} width={40} allowDecimals={false} />
+                    <Tooltip labelFormatter={(t) => `${t} s`} contentStyle={{ background: "var(--color-background-popover)", border: "var(--border-width) solid var(--color-border)", borderRadius: "var(--radius-element)", color: "var(--color-text-primary)" }} />
+                    <Legend iconType="plainline" formatter={(v) => <Text type="supporting">{v}</Text>} />
+                    {SERIES.map(([key, name, color]) => <Series key={key} type="monotone" dataKey={key} name={name} stroke={color} dot={false} strokeWidth={2} isAnimationActive={false} />)}
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
-            </div>
-            {!mtr ? (
-              <p className="px-4 py-10 text-center text-sm text-muted-foreground">{runId ? "Waiting for the runner to start…" : "Pick a scenario and press Start. The runner creates real actors via /api/eval/actors, places orders with Idempotency-Keys, signs payment webhooks, and drives riders through the public API."}</p>
-            ) : (
-              <>
-                <div className="grid grid-cols-2 divide-x divide-y border-b sm:grid-cols-4 lg:grid-cols-8 lg:divide-y-0">
-                  {[
-                    ["Created", mtr.orders_created],
-                    ["Paid", mtr.payments_verified],
-                    ["Ready", mtr.orders_ready],
-                    ["Assigned", mtr.orders_assigned],
-                    ["Picked up", mtr.orders_picked_up],
-                    ["Delivered", mtr.orders_delivered],
-                    ["Waiting capacity", mtr.waiting_for_capacity],
-                    ["Batched", mtr.batched_assignments],
-                  ].map(([k, v]) => (
-                    <div key={k as string} className="px-4 py-3">
-                      <p className="text-xs text-muted-foreground">{k}</p>
-                      <p className="tnum text-xl font-semibold">{num(v as number)}</p>
-                    </div>
-                  ))}
-                </div>
-                <div className="h-56 px-2 py-3">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={series.length ? series : (run?.metrics?.history ?? [])} margin={{ left: 0, right: 16, top: 4 }}>
-                      <CartesianGrid stroke="var(--border)" vertical={false} />
-                      <XAxis dataKey="t" unit="s" tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} minTickGap={30} />
-                      <YAxis tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} width={40} />
-                      <Tooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }} />
-                      <Legend iconType="plainline" wrapperStyle={{ fontSize: 12 }} />
-                      <Line type="monotone" dataKey="created" name="Created" stroke="var(--chart-5)" dot={false} strokeWidth={1.5} isAnimationActive={false} />
-                      <Line type="monotone" dataKey="assigned" name="Assigned" stroke="var(--chart-4)" dot={false} strokeWidth={2} isAnimationActive={false} />
-                      <Line type="monotone" dataKey="delivered" name="Delivered" stroke="var(--chart-2)" dot={false} strokeWidth={2} isAnimationActive={false} />
-                      <Line type="monotone" dataKey="waiting" name="Waiting for capacity" stroke="var(--chart-3)" dot={false} strokeWidth={1.5} strokeDasharray="4 3" isAnimationActive={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </>
-            )}
-          </section>
 
-          {mtr && (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <section className="rounded-xl border bg-card">
-                <h2 className="border-b px-4 py-3 text-sm font-semibold">Correctness</h2>
-                <ul className="divide-y">
-                  {checks.map((c) => (
-                    <li key={c.label} className="flex items-center gap-2.5 px-4 py-2 text-sm">
-                      {c.ok ? <CheckCircle2 className="size-4 shrink-0 text-success" /> : <CircleX className="size-4 shrink-0 text-destructive" />}
-                      <span className="flex-1">{c.label}</span>
-                      <span className={cn("tnum font-mono text-xs", c.ok ? "text-muted-foreground" : "text-destructive")}>{c.value}</span>
-                    </li>
-                  ))}
-                  {!mtr.invariants && <li className="px-4 py-2 text-xs text-muted-foreground">Server-side invariant queries run when the simulation completes.</li>}
-                </ul>
-              </section>
-              <section className="rounded-xl border bg-card">
-                <h2 className="border-b px-4 py-3 text-sm font-semibold">Dispatch & latency</h2>
-                <dl className="tnum grid grid-cols-2 gap-px bg-border text-sm">
-                  {[
-                    ["Offers seen", mtr.offers_seen],
-                    ["Accepted / ignored / rejected", `${mtr.offers_accepted} / ${mtr.offers_ignored} / ${mtr.offers_rejected}`],
-                    ["READY → first offer p50 / p95 / p99", `${mtr.ready_to_offer_s.p50 ?? "—"} / ${mtr.ready_to_offer_s.p95 ?? "—"} / ${mtr.ready_to_offer_s.p99 ?? "—"} s`],
-                    ["READY → assigned p50 / p95 / p99", `${mtr.ready_to_assign_s.p50 ?? "—"} / ${mtr.ready_to_assign_s.p95 ?? "—"} / ${mtr.ready_to_assign_s.p99 ?? "—"} s`],
-                    ["API p50 / p95 / p99", `${mtr.latency.api_p50_ms ?? "—"} / ${mtr.latency.api_p95_ms ?? "—"} / ${mtr.latency.api_p99_ms ?? "—"} ms`],
-                    ["Location ping p95", `${mtr.latency.location_p95_ms ?? "—"} ms`],
-                    ["Location pings (errors)", `${num(mtr.location_pings)} (${mtr.location_ping_errors})`],
-                    ["Rider utilization", `${mtr.rider_utilization_pct}%`],
-                    ["HTTP requests / 5xx + network errors", `${num(mtr.http_requests)} / ${mtr.failed_requests}`],
-                    ["Rate limited (429)", mtr.rate_limited],
-                  ].map(([k, v]) => (
-                    <div key={k as string} className="bg-card px-4 py-2">
-                      <dt className="text-xs text-muted-foreground">{k}</dt>
-                      <dd className="font-medium">{v as string}</dd>
-                    </div>
-                  ))}
-                </dl>
-                {mtr.errors?.length > 0 && (
-                  <details className="border-t px-4 py-2 text-xs">
-                    <summary className="cursor-pointer text-muted-foreground">{mtr.errors.length} recorded errors</summary>
-                    <ul className="mt-1 space-y-0.5 font-mono">{mtr.errors.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul>
-                  </details>
-                )}
-              </section>
-            </div>
+              <div className="grid gap-10 xl:grid-cols-2">
+                <VStack gap={3} as="section" aria-label="Correctness">
+                  <Heading level={2}>Correctness</Heading>
+                  <List edge="outset" hasDividers density="compact">
+                    {checks.map(([label, value, ok]) => (
+                      <ListItem key={label} startContent={<StatusDot variant={ok === null ? "neutral" : ok ? "success" : "error"} label={ok === null ? "Not tested" : ok ? "Passed" : "Failed"} />} label={label} endContent={<Text hasTabularNumbers>{value}</Text>} />
+                    ))}
+                  </List>
+                  {!m.invariants && <Text type="supporting">The database checks run when the simulation ends.</Text>}
+                </VStack>
+                <VStack gap={3} as="section" aria-label="Speed">
+                  <Heading level={2}>Speed</Heading>
+                  <Text type="supporting">Median / 95th / 99th percentile</Text>
+                  <Line label="Ready to first offer" value={percentiles(m.ready_to_offer_s, "s")} />
+                  <Line label="Ready to assigned" value={percentiles(m.ready_to_assign_s, "s")} />
+                  <Line label="API response" value={percentiles({ p50: m.latency.api_p50_ms, p95: m.latency.api_p95_ms, p99: m.latency.api_p99_ms }, "ms")} />
+                  <Line label="Location ping, 95th" value={`${m.latency.location_p95_ms ?? "–"} ms`} />
+                  <Line label="Offers accepted, ignored, declined" value={`${m.offers_accepted}, ${m.offers_ignored}, ${m.offers_rejected}`} />
+                  <Line label="Location pings, failed" value={`${num(m.location_pings)}, ${m.location_ping_errors}`} />
+                  <Line label="Requests, failed" value={`${num(m.http_requests)}, ${m.failed_requests}`} />
+                  <Line label="Rate limited" value={num(m.rate_limited)} />
+                  <Line label="Rider slots in use" value={`${m.rider_utilization_pct}%`} />
+                  <Line label="Repeated order requests matched" value={num(m.idempotent_replays_ok)} />
+                </VStack>
+              </div>
+              {m.errors?.length > 0 && (
+                <Collapsible trigger={`${m.errors.length} recorded errors`} defaultIsOpen={false}>
+                  {m.errors.map((e: string, i: number) => <Text key={i} type="code" display="block">{e}</Text>)}
+                </Collapsible>
+              )}
+            </>
           )}
 
-          <section className="rounded-xl border bg-card">
-            <h2 className="border-b px-4 py-3 text-sm font-semibold">Recent runs</h2>
-            {(runs.data?.runs ?? []).length === 0 ? <p className="px-4 py-6 text-center text-sm text-muted-foreground">No runs yet.</p> : (
-              <ul className="divide-y text-sm">
+          {(runs.data?.runs ?? []).length > 0 && (
+            <VStack gap={3} as="section" aria-label="Recent runs">
+              <Heading level={2}>Recent runs</Heading>
+              <List edge="outset" hasDividers density="compact">
                 {runs.data.runs.map((r: any) => (
-                  <li key={r.id}>
-                    <button onClick={() => { setRunId(r.id); setRun(r); setSeries([]); }} className={cn("flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-muted/40", runId === r.id && "bg-muted/60")}>
-                      <span className="font-mono text-xs">{r.id}</span>
-                      <span className="flex-1 truncate">{presets.data?.presets.find((p) => p.id === r.preset)?.label ?? r.preset}</span>
-                      <span className="tnum text-xs text-muted-foreground">{r.metrics ? `${r.metrics.orders_delivered}/${r.metrics.orders_created} delivered` : ""}</span>
-                      <span className="text-xs text-muted-foreground">{r.status} · {ago(r.created_at)}</span>
-                    </button>
-                  </li>
+                  <ListItem
+                    key={r.id}
+                    isSelected={runId === r.id}
+                    onClick={() => { setRunId(r.id); setRun(r); setSeries([]); }}
+                    label={presets.data?.presets.find((p) => p.id === r.preset)?.label ?? r.preset}
+                    description={`${sentence(r.status)}, ${ago(r.created_at)}`}
+                    endContent={r.metrics && <Text hasTabularNumbers>{r.metrics.orders_delivered} of {r.metrics.orders_created} delivered</Text>}
+                  />
                 ))}
-              </ul>
-            )}
-          </section>
-        </div>
+              </List>
+            </VStack>
+          )}
+        </VStack>
       </div>
 
-      <Dialog open={resetOpen} onOpenChange={setResetOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Reset simulation data?</DialogTitle>
-            <DialogDescription>Deletes only orders and actors created by simulation runs (users tagged sim:*). Demo accounts, evaluator actors and your own orders are kept. Riders referenced by kept orders are set offline instead of deleted.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-            <Button variant="destructive" onClick={reset} disabled={busy === "reset"}>{busy === "reset" && <Loader2 className="size-4 animate-spin" />} Delete simulation data</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </AppShell>
+      <AlertDialog
+        isOpen={resetOpen}
+        onOpenChange={setResetOpen}
+        title="Delete simulation data?"
+        description="This deletes the orders and accounts that simulations created. Demo accounts, evaluation accounts and your own orders stay."
+        cancelLabel="Keep data"
+        actionLabel="Delete simulation data"
+        isActionLoading={busy === "reset"}
+        onAction={reset}
+      />
+    </OpsShell>
   );
 }

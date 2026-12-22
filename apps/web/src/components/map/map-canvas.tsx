@@ -2,13 +2,13 @@
 
 import * as maplibregl from "maplibre-gl";
 import type { Map as MlMap } from "maplibre-gl";
-import { useTheme } from "next-themes";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { cn } from "@/lib/utils";
+import { useMode, type Mode } from "@/lib/mode";
 
-export const BENGALURU = { lat: 12.9716, lng: 77.5946 };
+export type P = { lat: number; lng: number };
+export const BENGALURU: P = { lat: 12.9716, lng: 77.5946 };
 
-/** OpenFreeMap vector basemaps (OpenStreetMap data) — free, no API key. */
+/** OpenFreeMap vector basemaps (OpenStreetMap data): free, no API key. */
 const STYLE_URL = { light: "https://tiles.openfreemap.org/styles/positron", dark: "https://tiles.openfreemap.org/styles/dark" };
 export const MAP_FONT = ["Noto Sans Bold"];
 
@@ -22,21 +22,16 @@ function configureWorker() {
 const MapCtx = createContext<MlMap | null>(null);
 export const useMap = () => useContext(MapCtx);
 
-export function MapCanvas(props: Parameters<typeof MapInner>[0]) {
-  const { resolvedTheme } = useTheme();
-  const theme = resolvedTheme === "dark" ? "dark" : "light";
-  return <MapInner key={theme} theme={theme} {...props} />;
+type Props = { center?: P; zoom?: number; className?: string; children?: ReactNode };
+
+/** `className` must position the map (relative or absolute) and give it a size.
+ * The base map and its layers are rebuilt when the color mode changes. */
+export function MapCanvas(props: Props) {
+  const { mode } = useMode();
+  return <MapInner key={mode} mode={mode} {...props} />;
 }
 
-function MapInner({ theme = "light", center = BENGALURU, zoom = 12, className, children, interactive = true, onReady }: {
-  center?: { lat: number; lng: number };
-  zoom?: number;
-  className?: string;
-  children?: ReactNode;
-  interactive?: boolean;
-  onReady?: (m: MlMap) => void;
-  theme?: "light" | "dark";
-}) {
+function MapInner({ mode, center = BENGALURU, zoom = 12, className = "", children }: Props & { mode: Mode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MlMap | null>(null);
 
@@ -45,21 +40,17 @@ function MapInner({ theme = "light", center = BENGALURU, zoom = 12, className, c
     configureWorker();
     const m = new maplibregl.Map({
       container: ref.current,
-      style: STYLE_URL[theme],
+      style: STYLE_URL[mode],
       center: [center.lng, center.lat],
       zoom,
       attributionControl: { compact: true },
-      interactive,
       dragRotate: false,
       pitchWithRotate: false,
       fadeDuration: 0,
     });
     m.touchZoomRotate.disableRotation();
-    if (interactive) m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-    m.on("load", () => {
-      setMap(m);
-      onReady?.(m);
-    });
+    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+    m.on("load", () => setMap(m));
     const ro = new ResizeObserver(() => m.resize());
     ro.observe(ref.current);
     return () => {
@@ -71,7 +62,7 @@ function MapInner({ theme = "light", center = BENGALURU, zoom = 12, className, c
   }, []);
 
   return (
-    <div className={cn("relative overflow-hidden bg-muted", className)}>
+    <div className={`overflow-hidden bg-muted ${className}`}>
       <div ref={ref} className="size-full" />
       <MapCtx.Provider value={map}>{map && children}</MapCtx.Provider>
     </div>

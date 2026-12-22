@@ -1,28 +1,46 @@
 "use client";
 
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Bike, ChefHat, CircleDollarSign, Clock, Loader2, PackageCheck, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { toast } from "sonner";
-import { SimpleHeader } from "@/components/shell/simple-header";
-import { ErrorState, LiveDot, StatusPill } from "@/components/common/status";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
-import { api, type ApiError } from "@/lib/api";
+import { X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ErrorState, LiveStatus, StatusBadge } from "@/components/common/status";
+import { RoleShell } from "@/components/shell/role-shell";
+import { api } from "@/lib/api";
 import { money, shortId, shortTime } from "@/lib/format";
+import { useNotify } from "@/lib/notify";
 import { useRoleSession } from "@/lib/session";
 import { useEventStream } from "@/lib/sse";
-import { cn } from "@/lib/utils";
 
 type Order = any;
-const mins = (from: string | null, now: number) => (from ? (now - new Date(from).getTime()) / 60000 : 0);
+const NEW_ORDER_LIMIT_MIN = 5;
+const minutesSince = (from: string | null, now: number) => (from ? (now - new Date(from).getTime()) / 60000 : 0);
 const mmss = (m: number) => `${Math.floor(m)}:${String(Math.floor((m % 1) * 60)).padStart(2, "0")}`;
+
+const COLUMNS: Array<{ id: string; title: string; hint: string; has: (o: Order) => boolean }> = [
+  { id: "new", title: "New", hint: "Paid orders appear here.", has: (o) => o.status === "PLACED" },
+  { id: "prep", title: "Preparing", hint: "Accepted orders move here.", has: (o) => o.status === "ACCEPTED" },
+  { id: "wait", title: "Waiting for rider", hint: "Ready orders wait here for a rider.", has: (o) => o.status === "READY" && !o.rider_id },
+  { id: "assigned", title: "Rider coming", hint: "Hand over when the rider arrives.", has: (o) => o.status === "READY" && !!o.rider_id },
+  { id: "out", title: "Picked up", hint: "Orders on the way to customers.", has: (o) => o.status === "PICKED_UP" },
+];
 
 export default function Kitchen() {
   const { session } = useRoleSession("RESTAURANT");
   const token = session!.token;
+  const notify = useNotify();
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<Order | null>(null);
@@ -30,7 +48,7 @@ export default function Kitchen() {
   const done = useQuery({ queryKey: ["kitchen-done"], queryFn: () => api("/api/orders?status=DELIVERED,CANCELLED&limit=12", { token }), refetchInterval: 30_000 });
   const status = useEventStream("/api/events/stream", token, (m) => {
     if (m.event === "heartbeat" || m.event === "ready") return;
-    if (m.event === "order_created") toast.message("New order", { description: `#${shortId(m.data.order_id)}` });
+    if (m.event === "order_created") notify.info(`New order #${shortId(m.data.order_id)}`);
     void active.refetch();
     if (m.event === "order_delivered" || m.event === "order_cancelled") void done.refetch();
   });
@@ -46,131 +64,114 @@ export default function Kitchen() {
       await active.refetch();
       if (to === "CANCELLED") { setCancelling(null); void done.refetch(); }
     } catch (e) {
-      const err = e as ApiError;
-      toast.error(err.message, { description: err.code });
+      notify.error(e);
     } finally {
       setBusy(null);
     }
   }
 
   const orders: Order[] = active.data?.orders ?? [];
-  const cols: Array<{ id: string; title: string; icon: React.ComponentType<{ className?: string }>; items: Order[]; hint: string }> = [
-    { id: "new", title: "New", icon: CircleDollarSign, items: orders.filter((o) => o.status === "PLACED"), hint: "Accept once payment is verified" },
-    { id: "prep", title: "Preparing", icon: ChefHat, items: orders.filter((o) => o.status === "ACCEPTED"), hint: "Mark ready to dispatch a rider" },
-    { id: "wait", title: "Waiting for rider", icon: Clock, items: orders.filter((o) => o.status === "READY" && !o.rider_id), hint: "Dispatch is offering to nearby riders" },
-    { id: "assigned", title: "Rider on the way", icon: Bike, items: orders.filter((o) => o.status === "READY" && o.rider_id), hint: "Hand over when the rider arrives" },
-    { id: "out", title: "Picked up", icon: PackageCheck, items: orders.filter((o) => o.status === "PICKED_UP"), hint: "Out for delivery" },
-  ];
+  const finished: Order[] = done.data?.orders ?? [];
 
   return (
-    <div className="flex h-svh flex-col bg-background">
-      <SimpleHeader title={<span>Kitchen <span className="font-normal text-muted-foreground">· {session!.user.name}</span></span>} status={<LiveDot status={status} />} />
-      {active.error ? <ErrorState error={active.error} onRetry={() => active.refetch()} /> : (
-        <div className="grid min-h-0 flex-1 grid-cols-[repeat(5,minmax(208px,1fr))_200px] gap-px overflow-x-auto bg-border">
-          {cols.map((c) => (
-            <section key={c.id} className="flex min-h-0 flex-col bg-background" aria-labelledby={`col-${c.id}`}>
-              <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-card px-3">
-                <c.icon className="size-4 text-muted-foreground" />
-                <h2 id={`col-${c.id}`} className="text-sm font-semibold">{c.title}</h2>
-                <span className="tnum ml-auto rounded-md bg-muted px-1.5 text-xs font-medium">{c.items.length}</span>
-              </div>
-              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2 scrollbar-thin">
-                {active.isLoading && <Skeleton className="h-28 rounded-lg" />}
-                {!active.isLoading && c.items.length === 0 && <p className="px-2 py-6 text-center text-xs text-muted-foreground">{c.hint}</p>}
-                <AnimatePresence initial={false}>
-                  {c.items.map((o) => {
-                    const paid = o.payment_status === "PAID";
-                    const prepElapsed = mins(o.accepted_at, now);
-                    const waitNew = mins(o.paid_at ?? o.created_at, now);
-                    const late = (o.status === "ACCEPTED" && prepElapsed > o.restaurant.prep_minutes) || (o.status === "PLACED" && paid && waitNew > 5);
-                    return (
-                      <motion.article
-                        key={o.id}
-                        layout
-                        initial={{ opacity: 0, scale: 0.98 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.98 }}
-                        transition={{ duration: 0.15 }}
-                        className={cn("rounded-lg border bg-card p-3", late && "border-warning/60 ring-1 ring-warning/30")}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold">#{shortId(o.id)}</span>
-                          <span className="tnum text-xs text-muted-foreground">{shortTime(o.created_at)}</span>
-                        </div>
-                        <ul className="mt-1.5 space-y-0.5 text-sm">
-                          {o.items?.map((i: any) => <li key={i.id}><span className="tnum font-semibold">{i.quantity}×</span> {i.name}</li>)}
-                        </ul>
-                        <div className="tnum mt-2 flex items-center justify-between text-xs">
-                          <span className="text-muted-foreground">{o.customer?.name} · {money(o.total)}</span>
-                          {o.status === "PLACED" && <StatusPill status={o.payment_status}>{paid ? "Paid" : o.payment_status === "FAILED" ? "Payment failed" : "Awaiting payment"}</StatusPill>}
-                          {o.status === "ACCEPTED" && (
-                            <span className={cn("font-medium", late ? "text-warning" : "text-muted-foreground")}>{mmss(prepElapsed)} / {o.restaurant.prep_minutes}:00</span>
-                          )}
-                          {o.status === "READY" && !o.rider_id && <span className="text-muted-foreground">{o.dispatch_attempts} attempt{o.dispatch_attempts === 1 ? "" : "s"}</span>}
-                          {o.rider && <span className="inline-flex items-center gap-1 font-medium"><Bike className="size-3.5" /> {o.rider.name}</span>}
-                        </div>
-                        {o.status === "ACCEPTED" && (
-                          <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-                            <div className={cn("h-full rounded-full transition-[width] duration-1000", late ? "bg-warning" : "bg-success")} style={{ width: `${Math.min(100, (prepElapsed / o.restaurant.prep_minutes) * 100)}%` }} />
-                          </div>
-                        )}
-                        {(o.status === "PLACED" || o.status === "ACCEPTED") && (
-                          <div className="mt-2.5 flex gap-1.5">
-                            {o.status === "PLACED" ? (
-                              <Button size="sm" variant={paid ? "default" : "secondary"} className="flex-1" disabled={!paid || busy === o.id + "ACCEPTED"} onClick={() => move(o, "ACCEPTED")} title={paid ? undefined : "Orders can only be accepted after payment is verified"}>
-                                {busy === o.id + "ACCEPTED" && <Loader2 className="size-3.5 animate-spin" />} {paid ? "Accept" : "Waiting for payment"}
-                              </Button>
-                            ) : (
-                              <Button size="sm" className="flex-1" disabled={busy === o.id + "READY"} onClick={() => move(o, "READY")}>
-                                {busy === o.id + "READY" && <Loader2 className="size-3.5 animate-spin" />} Mark ready
-                              </Button>
-                            )}
-                            <Button size="sm" variant="outline" onClick={() => setCancelling(o)} aria-label={`Cancel order ${shortId(o.id)}`}><X className="size-3.5" /></Button>
-                          </div>
-                        )}
-                        {o.status === "READY" && !o.rider_id && (
-                          <div className="mt-2 flex justify-end">
-                            <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => setCancelling(o)}>Cancel</Button>
-                          </div>
-                        )}
-                      </motion.article>
-                    );
-                  })}
-                </AnimatePresence>
-              </div>
-            </section>
-          ))}
-          <section className="flex min-h-0 flex-col bg-background" aria-labelledby="col-done">
-            <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-card px-3">
-              <h2 id="col-done" className="text-sm font-semibold">Recently completed</h2>
-            </div>
-            <ul className="min-h-0 flex-1 divide-y overflow-y-auto scrollbar-thin">
-              {(done.data?.orders ?? []).map((o: Order) => (
-                <li key={o.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                  <span className="min-w-0">
-                    <span className="block font-mono">#{shortId(o.id)}</span>
-                    <span className="block whitespace-nowrap tnum text-muted-foreground">{shortTime(o.delivered_at ?? o.cancelled_at)}</span>
-                  </span>
-                  <StatusPill status={o.status} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        </div>
-      )}
+    <RoleShell title="Kitchen" height="fill" status={<LiveStatus status={status} />}>
+      <VStack gap={0} height="100%">
+        <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlock={3}>
+          <Heading level={1} type="display-3">{session!.user.name}</Heading>
+          <Text color="secondary" hasTabularNumbers>{orders.length} open order{orders.length === 1 ? "" : "s"}</Text>
+        </HStack>
+        {active.error ? <ErrorState error={active.error} onRetry={() => active.refetch()} /> : (
+          <StackItem size="fill" className="min-h-0 overflow-x-auto px-4 pb-4">
+            <HStack gap={3} height="100%" className="min-w-max xl:min-w-0">
+              {COLUMNS.map((c) => {
+                const items = orders.filter(c.has);
+                return (
+                  <Column key={c.id} title={c.title} count={items.length}>
+                    {active.isLoading && <Skeleton height={112} />}
+                    {!active.isLoading && !items.length && <Text type="supporting" className="px-2">{c.hint}</Text>}
+                    <AnimatePresence initial={false}>
+                      {items.map((o) => (
+                        <motion.div key={o.id} layout="position" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+                          <Ticket order={o} now={now} busy={busy} onMove={(to) => void move(o, to)} onCancel={() => setCancelling(o)} />
+                        </motion.div>
+                      ))}
+                    </AnimatePresence>
+                  </Column>
+                );
+              })}
+              <Column title="Finished">
+                <List density="compact">
+                  {finished.map((o) => (
+                    <ListItem key={o.id} label={<Text hasTabularNumbers>#{shortId(o.id)}</Text>} description={shortTime(o.delivered_at ?? o.cancelled_at)} endContent={<StatusBadge status={o.status} />} />
+                  ))}
+                </List>
+              </Column>
+            </HStack>
+          </StackItem>
+        )}
+      </VStack>
 
-      <Dialog open={!!cancelling} onOpenChange={(v) => !v && setCancelling(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Cancel order #{shortId(cancelling?.id)}?</DialogTitle>
-            <DialogDescription>The customer is notified immediately{cancelling?.payment_status === "PAID" ? " and the payment is marked for refund" : ""}. Restaurants can cancel until the order is picked up by a rider.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>Keep order</DialogClose>
-            <Button variant="destructive" disabled={busy === cancelling?.id + "CANCELLED"} onClick={() => move(cancelling, "CANCELLED", "Cancelled by restaurant")}>Cancel order</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+      <AlertDialog
+        isOpen={!!cancelling}
+        onOpenChange={(open) => !open && setCancelling(null)}
+        title={`Cancel order #${shortId(cancelling?.id)}?`}
+        description={`The customer is told right away${cancelling?.payment_status === "PAID" ? " and the payment is marked for refund" : ""}. You can't undo this.`}
+        cancelLabel="Keep order"
+        actionLabel="Cancel order"
+        isActionLoading={busy === cancelling?.id + "CANCELLED"}
+        onAction={() => void move(cancelling, "CANCELLED", "Cancelled by restaurant")}
+      />
+    </RoleShell>
+  );
+}
+
+function Column({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  return (
+    <VStack as="section" aria-label={title} gap={2} height="100%" className="w-60 shrink-0 rounded-lg bg-muted xl:w-auto xl:min-w-0 xl:flex-1">
+      <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlockStart={3}>
+        <Heading level={2} maxLines={1}>{title}</Heading>
+        {count != null && <Badge label={String(count)} variant="neutral" />}
+      </HStack>
+      <VStack gap={2} padding={2} isScrollable className="min-h-0 flex-1">{children}</VStack>
+    </VStack>
+  );
+}
+
+function Ticket({ order: o, now, busy, onMove, onCancel }: { order: Order; now: number; busy: string | null; onMove: (to: string) => void; onCancel: () => void }) {
+  const paid = o.payment_status === "PAID";
+  const elapsed = minutesSince(o.accepted_at, now);
+  const late = o.status === "ACCEPTED" ? elapsed > o.restaurant.prep_minutes : o.status === "PLACED" && paid && minutesSince(o.paid_at, now) > NEW_ORDER_LIMIT_MIN;
+  return (
+    <Card padding={3}>
+      <VStack gap={2}>
+        <HStack hAlign="between" vAlign="center">
+          <Text weight="semibold" hasTabularNumbers>#{shortId(o.id)}</Text>
+          {late ? <Badge label="Late" variant="warning" /> : <Text type="supporting" hasTabularNumbers>{shortTime(o.created_at)}</Text>}
+        </HStack>
+        <VStack gap={0}>
+          {o.items?.map((i: any) => <Text key={i.id} hasTabularNumbers>{i.quantity} × {i.name}</Text>)}
+        </VStack>
+        <Text type="supporting" hasTabularNumbers maxLines={1}>{o.customer?.name}, {money(o.total)}</Text>
+        {o.rider && <Text type="supporting" maxLines={1}>Rider: {o.rider.name}</Text>}
+        {o.status === "READY" && !o.rider_id && o.dispatch_attempts > 0 && (
+          <Text type="supporting" hasTabularNumbers>{o.dispatch_attempts} rider{o.dispatch_attempts === 1 ? "" : "s"} asked so far</Text>
+        )}
+        {o.status === "ACCEPTED" && (
+          <VStack gap={1}>
+            <Text type="supporting" hasTabularNumbers>{mmss(elapsed)} of {o.restaurant.prep_minutes}:00</Text>
+            <ProgressBar label="Preparation time" isLabelHidden value={Math.min(elapsed, o.restaurant.prep_minutes)} max={o.restaurant.prep_minutes} variant={late ? "warning" : "success"} />
+          </VStack>
+        )}
+        {(o.status === "PLACED" || o.status === "ACCEPTED" || (o.status === "READY" && !o.rider_id)) && (
+          <HStack gap={2} vAlign="center" hAlign="end">
+            {o.status === "PLACED" && (paid
+              ? <StackItem size="fill"><Button variant="primary" size="sm" width="100%" label="Accept" isLoading={busy === o.id + "ACCEPTED"} onClick={() => onMove("ACCEPTED")} /></StackItem>
+              : <StackItem size="fill"><StatusBadge status={o.payment_status} /></StackItem>)}
+            {o.status === "ACCEPTED" && <StackItem size="fill"><Button variant="primary" size="sm" width="100%" label="Mark ready" isLoading={busy === o.id + "READY"} onClick={() => onMove("READY")} /></StackItem>}
+            <IconButton variant="ghost" size="sm" label={`Cancel order ${shortId(o.id)}`} icon={<Icon icon={X} size="sm" />} onClick={onCancel} />
+          </HStack>
+        )}
+      </VStack>
+    </Card>
   );
 }

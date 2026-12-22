@@ -1,18 +1,27 @@
 "use client";
 
-import Link from "next/link";
+import { Card } from "@astryxdesign/core/Card";
+import { ClickableCard } from "@astryxdesign/core/ClickableCard";
+import { Grid } from "@astryxdesign/core/Grid";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Icon } from "@astryxdesign/core/Icon";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Clock, Star } from "lucide-react";
-import { CustomerShell, useMe } from "@/components/customer/customer-shell";
+import { Star } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ErrorState, StatusBadge } from "@/components/common/status";
 import { CuisineArt } from "@/components/customer/cuisine-art";
-import { ErrorState, StatusPill } from "@/components/common/status";
-import { Skeleton } from "@/components/ui/skeleton";
+import { CustomerShell, useMe } from "@/components/customer/customer-shell";
 import { api } from "@/lib/api";
 import { distance, money } from "@/lib/format";
 import { useRoleSession } from "@/lib/session";
 
 export default function CustomerHome() {
   const token = useRoleSession("CUSTOMER").session!.token;
+  const router = useRouter();
   const me = useMe().data;
   const loc = me?.location;
   const rest = useQuery({
@@ -24,58 +33,64 @@ export default function CustomerHome() {
 
   return (
     <CustomerShell>
-      <main className="mx-auto max-w-6xl px-4 pb-16 pt-6">
+      <VStack gap={6} maxWidth={1120} className="mx-auto w-full px-4 py-6">
         {active.data?.orders?.length > 0 && (
-          <section aria-label="Active orders" className="mb-6 space-y-2">
-            {active.data.orders.map((o: any) => (
-              <Link key={o.id} href={`/customer/orders/${o.id}`} className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 hover:bg-muted/40">
-                <span className="relative flex size-2.5"><span className="pulse-ring absolute inset-0 rounded-full bg-brand" /><span className="relative size-2.5 rounded-full bg-brand" /></span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{o.restaurant.name}</p>
-                  <p className="tnum text-xs text-muted-foreground">{money(o.total)} · {o.items?.length ?? 0} item{o.items?.length === 1 ? "" : "s"}</p>
-                </div>
-                <StatusPill status={o.payment_status === "PENDING" ? "PENDING" : o.status}>{o.payment_status === "PENDING" ? "Awaiting payment" : undefined}</StatusPill>
-                <span className="hidden items-center gap-1 text-sm font-medium text-brand sm:inline-flex">Track <ArrowRight className="size-4" /></span>
-              </Link>
-            ))}
-          </section>
+          <Card padding={4}>
+            <List density="compact" hasDividers edge="outset" header={<Heading level={2}>In progress</Heading>}>
+              {active.data.orders.map((o: any) => (
+                <ListItem
+                  key={o.id}
+                  href={`/customer/orders/${o.id}`}
+                  label={o.restaurant.name}
+                  description={`${money(o.total)} for ${o.items?.length ?? 0} item${o.items?.length === 1 ? "" : "s"}`}
+                  endContent={<StatusBadge status={o.payment_status === "PENDING" ? "PENDING" : o.status} />}
+                />
+              ))}
+            </List>
+          </Card>
         )}
 
-        <div className="mb-4 flex items-end justify-between">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Restaurants near you</h1>
-            <p className="text-sm text-muted-foreground">{me?.address ? `Delivering to ${me.address}` : "Bengaluru"}</p>
-          </div>
-        </div>
+        <VStack gap={1}>
+          <Heading level={1} type="display-3">Restaurants near you</Heading>
+          <Text color="secondary">{me?.address ? `Delivering to ${me.address}` : "Bengaluru"}</Text>
+        </VStack>
 
         {rest.error && <ErrorState error={rest.error} onRetry={() => rest.refetch()} />}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <Grid columns={{ minWidth: 320, max: 3 }} gap={4}>
           {rest.isLoading || !me
-            ? Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-56 rounded-xl" />)
+            ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} height={112} />)
             : rest.data?.restaurants.map((r: any) => (
-                <Link key={r.id} href={`/customer/r/${r.id}`} className="group overflow-hidden rounded-xl border bg-card outline-none transition-shadow hover:shadow-sm focus-visible:ring-3 focus-visible:ring-ring/40">
-                  <CuisineArt cuisine={r.cuisine} className="h-32 transition-transform duration-300 group-hover:scale-[1.02]" />
-                  <div className="p-3.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="font-semibold leading-tight">{r.name}</h2>
-                      {r.rating && (
-                        <span className="tnum inline-flex shrink-0 items-center gap-0.5 rounded-md bg-success px-1.5 py-0.5 text-[11px] font-semibold text-white">
-                          {Number(r.rating).toFixed(1)} <Star className="size-2.5 fill-current" />
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-sm text-muted-foreground">{r.cuisine}</p>
-                    <div className="tnum mt-2 flex items-center gap-3 text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-1"><Clock className="size-3.5" /> {r.prep_minutes} min prep</span>
-                      {r.distance_m != null && <span>{distance(r.distance_m)}</span>}
-                      {r.min_price != null && <span>from {money(r.min_price)}</span>}
-                      {!r.is_open && <span className="text-destructive">Closed</span>}
-                    </div>
-                  </div>
-                </Link>
+                <ClickableCard key={r.id} label={r.name} padding={0} onClick={() => router.push(`/customer/r/${r.id}`)} className="overflow-hidden">
+                  <HStack gap={0} vAlign="stretch" className="h-full">
+                  <CuisineArt cuisine={r.cuisine} className="w-24 shrink-0" />
+                  <VStack gap={1} padding={4} className="min-w-0 flex-1">
+                    <Heading level={2} maxLines={1}>{r.name}</Heading>
+                    <HStack vAlign="center" gap={2}>
+                      {r.rating && <Rating value={r.rating} />}
+                      <Text color="secondary" maxLines={1}>{r.cuisine}</Text>
+                    </HStack>
+                    <Text type="supporting" hasTabularNumbers>
+                      {[
+                        r.is_open ? `${r.prep_minutes} min to prepare` : "Closed",
+                        r.distance_m != null && `${distance(r.distance_m)} away`,
+                        r.min_price != null && `from ${money(r.min_price)}`,
+                      ].filter(Boolean).join(", ")}
+                    </Text>
+                  </VStack>
+                  </HStack>
+                </ClickableCard>
               ))}
-        </div>
-      </main>
+        </Grid>
+      </VStack>
     </CustomerShell>
+  );
+}
+
+function Rating({ value }: { value: number }) {
+  return (
+    <HStack gap={1} vAlign="center">
+      <Icon icon={Star} size="xsm" color="accent" label="Rating" />
+      <Text weight="semibold" hasTabularNumbers>{Number(value).toFixed(1)}</Text>
+    </HStack>
   );
 }
