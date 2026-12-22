@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { api, actors, dispatch, expectStatus, getApp, pay, placeOrder, readyOrder, uniqueCenter } from '../helpers';
 import { drainOutbox } from '../../src/worker/relay';
+import { signToken } from '../../src/modules/auth/auth';
 
 let base = '';
 beforeAll(async () => {
@@ -143,5 +144,16 @@ describe('live tracking over SSE', () => {
     await s2.waitFor((e) => e.event === 'rider_assigned');
     await s2.waitFor((e) => e.event === 'order_status' && e.data.status === 'PICKED_UP');
     await s2.close();
+  });
+
+  it('ends the stream when its access token expires', async () => {
+    const a = await actors({ near: uniqueCenter() });
+    const o = await placeOrder(a.customers[0]!.token, a.restaurants[0]!.id);
+    const short = await signToken({ id: a.customers[0]!.id, role: 'CUSTOMER' }, 2);
+    const s = subscribe(`/api/orders/${o.id}/track`, short);
+    await s.waitFor((e) => e.event === 'snapshot');
+    await s.waitFor((e) => e.event === 'token_expired');
+    expect((await fetch(`${base}/api/orders/${o.id}/track`, { headers: { authorization: `Bearer ${short}` } })).status).toBe(401);
+    await s.close();
   });
 });

@@ -1,4 +1,8 @@
 name: tomato-live
+# One image for API, worker, simulator and migrations, so they can never run different versions.
+x-server: &server
+  image: tomato-live-server
+  build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
 services:
   postgres:
     image: imresamu/postgis:17-3.5-alpine   # multi-arch PostGIS (official image has no arm64 build)
@@ -24,16 +28,25 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  # Road routing (optional). Build the graph once with `pnpm routing:setup`, then add `--profile routing`.
+  # Without it the app runs normally and labels ETAs and routes as estimated.
+  osrm:
+    profiles: [routing]
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    command: ["osrm-routed", "--algorithm", "mld", "--max-table-size", "200", "/data/bengaluru-roads.osrm"]
+    ports: ["127.0.0.1:55000:5000"]
+    volumes: ["./infrastructure/osrm/data:/data:ro"]
+    restart: unless-stopped
   migrate:
     profiles: [app]
-    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    <<: *server
     command: ["node", "dist/migrate.js", "--seed"]
     env_file: [.env.docker]
     depends_on:
       postgres: { condition: service_healthy }
   api:
     profiles: [app]
-    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    <<: *server
     command: ["node", "dist/api.js"]
     env_file: [.env.docker]
     ports: ["127.0.0.1:4100:4100"]
@@ -42,7 +55,7 @@ services:
       redis: { condition: service_healthy }
   worker:
     profiles: [app]
-    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    <<: *server
     command: ["node", "dist/worker.js"]
     env_file: [.env.docker]
     depends_on:
@@ -50,7 +63,7 @@ services:
       redis: { condition: service_healthy }
   simrunner:
     profiles: [app]
-    build: { context: ., dockerfile: infrastructure/docker/server.Dockerfile }
+    <<: *server
     command: ["node", "dist/simrunner.js"]
     env_file: [.env.docker]
     environment: { API_URL: "http://api:4100" }

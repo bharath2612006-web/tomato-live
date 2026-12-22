@@ -12,6 +12,7 @@ import { cachedZones } from '../dispatch/surge';
 import { classifyActive, classifyOrder } from '../support/data';
 import { riderProfile } from '../riders/service';
 import { loadOrder } from '../orders/serialize';
+import { simplify } from '../../lib/routing';
 import { runInvariants } from './invariants';
 import { workerHeartbeat } from './health';
 
@@ -87,9 +88,9 @@ export async function opsRoutes(app: FastifyInstance) {
                     ST_Y(o.dropoff_location::geometry) dropoff_lat, ST_X(o.dropoff_location::geometry) dropoff_lng,
                     exists (select 1 from dispatch_offers d where d.order_id=o.id and d.status='PENDING') offer_pending
                     from orders o join restaurants rs on rs.id=o.restaurant_id where o.status not in ('DELIVERED','CANCELLED') and ${scopeSql(scope)} order by o.created_at desc limit 1000`),
-      pool.query(`select rider_id, stops, total_distance_m, batched, extra_distance_m from rider_routes`),
+      pool.query(`select rider_id, stops, total_distance_m, batched, extra_distance_m, basis, geometry from rider_routes`),
     ]);
-    return { riders: riders.rows, restaurants: restaurants.rows, orders: orders.rows, routes: routes.rows, zones: await cachedZones() };
+    return { riders: riders.rows, restaurants: restaurants.rows, orders: orders.rows, routes: routes.rows.map((r) => ({ ...r, geometry: r.geometry ? simplify(r.geometry, 8) : null })), zones: await cachedZones() };
   });
 
   app.get('/api/ops/events', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Recent domain events (outbox log)', querystring: z.object({ limit: z.coerce.number().optional() }) }) }, async (req) => {

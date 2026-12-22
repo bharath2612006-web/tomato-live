@@ -31,6 +31,7 @@ export function openSse(req: FastifyRequest, reply: FastifyReply, kind: string, 
     if (closed) return;
     closed = true;
     clearInterval(hb);
+    clearTimeout(expiry);
     sseConnections.dec({ kind });
     for (const fn of closers) { try { fn(); } catch { /* ignore */ } }
     res.end();
@@ -41,6 +42,10 @@ export function openSse(req: FastifyRequest, reply: FastifyReply, kind: string, 
     if (res.writableLength > SOFT_LIMIT && DROPPABLE.has(event)) return;
     res.write(`${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
+  // A stream must not outlive the token that opened it: clients reconnect with a fresh one and
+  // resume with Last-Event-ID. (setTimeout overflows past 24.8 days; no token lives that long.)
+  const expiry = req.tokenExpiresAt ? setTimeout(() => { send('token_expired', {}); close(); }, Math.max(0, req.tokenExpiresAt - Date.now())) : undefined;
+  expiry?.unref();
   const hb = setInterval(() => send('heartbeat', { t: new Date().toISOString() }), heartbeatMs);
   req.raw.on('close', close);
   return { send, close, onClose: (fn) => closers.push(fn), closed: () => closed };

@@ -20,7 +20,13 @@ const schema = z.object({
   LOCATION_QUEUE_MAX: z.coerce.number().int().default(5000),
   REDIS_URL: z.string().default('redis://localhost:56379'),
   JWT_SECRET: z.string().min(16).default('dev-only-jwt-secret-change-me-please'),
-  JWT_TTL_SECONDS: z.coerce.number().int().default(12 * 3600),
+  JWT_TTL_SECONDS: z.coerce.number().int().default(15 * 60), // access tokens; browsers renew them silently
+  REFRESH_IDLE_TTL_SECONDS: z.coerce.number().int().default(7 * 86_400),
+  REFRESH_MAX_TTL_SECONDS: z.coerce.number().int().default(30 * 86_400),
+  REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().min(0).default(10),
+  // 'Lax' while web and API share a site (localhost, or app.example.com + api.example.com); 'None' otherwise.
+  COOKIE_SAMESITE: z.enum(['Lax', 'Strict', 'None']).default('Lax'),
+  COOKIE_SECURE: bool(false),
   EVAL_TOKEN_TTL_SECONDS: z.coerce.number().int().default(48 * 3600),
   // Trust X-Forwarded-For only behind a known proxy: 'false' (default), 'true', a hop count, or an IP/CIDR list.
   TRUST_PROXY: z.string().default('false'),
@@ -45,7 +51,13 @@ const schema = z.object({
   SURGE_H3_RES: z.coerce.number().int().default(7),
   RATE_LIMIT_ENABLED: bool(true),
   AVG_SPEED_KMPH: z.coerce.number().default(22),
-  ROAD_FACTOR: z.coerce.number().default(1.35),
+  // Used only when no road route is available. Median of real road / straight-line distance over
+  // 1,196 trips in central Bengaluru is 1.54 (docs/performance-results.md).
+  ROAD_FACTOR: z.coerce.number().default(1.5),
+  // Self-hosted OSRM for real road distances and geometry; empty = estimates only.
+  OSRM_URL: z.string().default('').transform((s) => s.replace(/\/$/, '')),
+  ROUTING_TIMEOUT_MS: z.coerce.number().int().default(400),
+  ROUTING_MAX_SNAP_M: z.coerce.number().int().default(500),
   PICKUP_OVERHEAD_MIN: z.coerce.number().default(3),
   LLM_PROVIDER: z.enum(['none', 'openai']).default('none'),
   LLM_BASE_URL: z.string().default('https://api.openai.com/v1'),

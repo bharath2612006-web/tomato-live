@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { Logo } from "@/components/brand/logo";
 import { RoleSwitcher } from "@/components/shell/role-switcher";
 import { ThemeToggle } from "@/components/shell/app-shell";
-import { api } from "@/lib/api";
+import { api, claims } from "@/lib/api";
 import { useRoleSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -16,7 +16,7 @@ export type Me = { id: string; name: string; email: string; address: string | nu
 
 export function useMe() {
   const token = useRoleSession("CUSTOMER").session?.token;
-  return useQuery<Me>({ queryKey: ["me", token], queryFn: async () => (await api("/api/auth/me", { token })).user, enabled: !!token, staleTime: 60_000 });
+  return useQuery<Me>({ queryKey: ["me", token && claims(token).sub], queryFn: async () => (await api("/api/auth/me", { token })).user, enabled: !!token, staleTime: 60_000 });
 }
 
 export function CustomerShell({ children, wide = false }: { children: ReactNode; wide?: boolean }) {

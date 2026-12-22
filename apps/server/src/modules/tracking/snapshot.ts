@@ -2,6 +2,7 @@ import { pool, one } from '../../db/pool';
 import { redis } from '../../lib/redis';
 import { notFound } from '../../lib/errors';
 import { loadOrder } from '../orders/serialize';
+import { pathThrough } from '../../lib/routing';
 import { config } from '../../config';
 import { CH, activeOrdersFor, etaForOrder } from './live';
 
@@ -23,8 +24,16 @@ export async function trackingSnapshot(orderId: string) {
   const co = moving ? await activeOrdersFor(order.rider_id!) : [];
   const eta = await etaForOrder(row, rider ? { lat: rider.lat, lng: rider.lng, last_seen: rider.last_seen } : null, co);
   const timeline = (await pool.query(`select from_status, to_status, actor_role, created_at from order_status_history where order_id=$1 order by id`, [orderId])).rows;
+  // The customer's own path only: rider -> kitchen -> them. On a batched trip the rider may also stop
+  // elsewhere; that stop is never part of this response (it belongs to another customer).
+  const active = ['ACCEPTED', 'READY', 'PICKED_UP'].includes(order.status);
+  const route = active ? await pathThrough([
+    ...(rider ? [{ lat: rider.lat, lng: rider.lng }] : []),
+    ...(order.status === 'PICKED_UP' ? [] : [{ lat: row.plat, lng: row.plng }]),
+    { lat: row.dlat, lng: row.dlng },
+  ]) : null;
   // Never expose movement after the order is finished.
-  return { order, rider_location: moving ? rider : null, eta, timeline };
+  return { order, rider_location: moving ? rider : null, eta, route, timeline };
 }
 
 /**
@@ -36,4 +45,5 @@ export async function publishOrderEta(orderId: string, isStale: () => boolean = 
   const snap = await trackingSnapshot(orderId);
   if (snap.order.status === 'DELIVERED' || snap.order.status === 'CANCELLED' || isStale()) return;
   await redis.publish(CH.order(orderId), JSON.stringify({ event: 'eta_updated', data: snap.eta }));
+  await redis.publish(CH.order(orderId), JSON.stringify({ event: 'route_updated', data: { order_id: orderId, route: snap.route } }));
 }

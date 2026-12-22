@@ -4,10 +4,14 @@
   "version": "1.0.0",
   "description": "Tomato Live: order dispatch and live tracking backend",
   "packageManager": "pnpm@12.30.1",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "infra:up": "docker compose up -d postgres redis",
     "infra:down": "docker compose down",
+    "routing:setup": "infrastructure/osrm/fetch-roads.sh && infrastructure/osrm/build-graph.sh",
+    "routing:up": "docker compose --profile routing up -d osrm",
     "setup": "pnpm infra:up && pnpm --filter @tomato/server db:wait && pnpm --filter @tomato/server db:migrate && pnpm --filter @tomato/server db:seed",
     "dev": "pnpm --parallel --filter @tomato/server --filter @tomato/web dev",
     "dev:api": "pnpm --filter @tomato/server dev:api",

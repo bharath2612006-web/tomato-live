@@ -7,7 +7,9 @@ import { locationPings, offersTotal } from '../../lib/metrics';
 import { config } from '../../config';
 import { enqueueKick } from '../../lib/queues';
 import { closePendingOffers } from '../dispatch/capacity';
-import { fanOutLocation } from '../tracking/live';
+import { activeOrdersFor, fanOutLocation } from '../tracking/live';
+import { legsBetween, pathThrough } from '../../lib/routing';
+import { planRoute } from '../dispatch/route-planner';
 import { writeLocation } from './location-writer';
 
 export const LocationBody = z.preprocess(
@@ -93,9 +95,9 @@ export async function listOffers(riderId: string) {
 
 /**
  * ACCEPT. All checks happen in one transaction after taking locks in the
- * global order (order row -> offer row), and expiry is judged with
- * clock_timestamp() AFTER the locks are held, so time spent waiting for a
- * lock can never sneak a late acceptance through (INVARIANT 8).
+ * global order (order row -> offer row), and the deciding expiry check is part of
+ * the UPDATE that accepts, with clock_timestamp() read AFTER the locks are held, so
+ * time spent waiting for a lock can never sneak a late acceptance through (INVARIANT 8).
  */
 export async function acceptOffer(riderId: string, offerId: string) {
   const head = await one(`select order_id, rider_id from dispatch_offers where id=$1`, [offerId]);
@@ -114,7 +116,7 @@ export async function acceptOffer(riderId: string, offerId: string) {
     if (off.status === 'EXPIRED') return { ok: false, status: 409, code: 'OFFER_EXPIRED', message: 'This offer expired before it was accepted.' };
     if (off.status !== 'PENDING') return { ok: false, status: 409, code: 'OFFER_NOT_AVAILABLE', message: `Offer is ${off.status}.` };
 
-    if (off.expired) {
+    const tooLate = async (): Promise<Outcome> => {
       // Late acceptance: expire it now (release the slot exactly once) and redispatch.
       const closed = await closePendingOffers(tx, o.id, 'EXPIRED', { offerId, onlyExpired: true });
       if (closed.length) {
@@ -123,7 +125,8 @@ export async function acceptOffer(riderId: string, offerId: string) {
         await emit(tx, { type: 'offer.expired', order_id: o.id, rider_id: riderId, customer_id: o.customer_id, restaurant_id: o.restaurant_id, data: { offer_id: offerId, late_accept: true } });
       }
       return { ok: false, status: 409, code: 'OFFER_EXPIRED', message: 'This offer expired before it was accepted.' };
-    }
+    };
+    if (off.expired) return tooLate();
     if (o.status !== 'READY' || o.rider_id) {
       // Cancelled or otherwise no longer dispatchable (INVARIANT 4).
       await closePendingOffers(tx, o.id, 'CANCELLED', { offerId });
@@ -131,7 +134,13 @@ export async function acceptOffer(riderId: string, offerId: string) {
     }
 
     // Convert the reservation into an assignment (load unchanged).
-    await tx.query(`update dispatch_offers set status='ACCEPTED', responded_at=clock_timestamp() where id=$1`, [offerId]);
+    // The deadline is judged and recorded with ONE clock reading, taken while both locks are held:
+    // an accept landing exactly on expires_at is either in time or late, never both.
+    const accepted = await tx.query(
+      `with t as materialized (select clock_timestamp() as now)
+       update dispatch_offers d set status='ACCEPTED', responded_at=t.now from t
+        where d.id=$1 and d.status='PENDING' and d.expires_at > t.now`, [offerId]);
+    if (!accepted.rowCount) return tooLate();
     const a = (await tx.query(`insert into rider_assignments(order_id, rider_id, offer_id) values ($1,$2,$3) returning id, created_at`, [o.id, riderId, offerId])).rows[0];
     await tx.query(`update orders set rider_id=$2, assigned_at=clock_timestamp(), next_dispatch_at=null, updated_at=clock_timestamp() where id=$1`, [o.id, riderId]);
     await tx.query(`insert into dispatch_events(order_id, rider_id, offer_id, type) values ($1,$2,$3,'offer_accepted')`, [o.id, riderId, offerId]);
@@ -185,7 +194,7 @@ export async function riderProfile(riderId: string) {
       where a.rider_id=$1 and a.status='ACTIVE' order by a.created_at`, [riderId],
   )).rows;
   const stats = await one(`select count(*) filter (where status='COMPLETED') delivered, count(*) filter (where status='COMPLETED' and released_at > now() - interval '24 hours') delivered_today from rider_assignments where rider_id=$1`, [riderId]);
-  const route = await one(`select stops, total_distance_m, batched, extra_distance_m, updated_at from rider_routes where rider_id=$1`, [riderId]);
+  const route = await one(`select stops, total_distance_m, batched, extra_distance_m, basis, geometry, updated_at from rider_routes where rider_id=$1`, [riderId]);
   return {
     id: r.id, name: r.name, capacity: r.capacity, load: r.load, vehicle: r.vehicle, availability: r.status,
     online: r.status === 'ONLINE' && !!r.fresh,
@@ -194,4 +203,14 @@ export async function riderProfile(riderId: string) {
     route: route ?? null,
     stats: { delivered: stats?.delivered ?? 0, delivered_today: stats?.delivered_today ?? 0 },
   };
+}
+
+/** Directions to the rider's next stop: the same stop sequence the ETA is computed from. */
+export async function navigation(riderId: string) {
+  const loc = await one(`select ST_Y(location::geometry) lat, ST_X(location::geometry) lng from rider_locations where rider_id=$1`, [riderId]);
+  const jobs = (await activeOrdersFor(riderId)).map((o) => ({ order_id: o.id as string, picked: o.status === 'PICKED_UP', pickup: { lat: o.plat, lng: o.plng }, dropoff: { lat: o.dlat, lng: o.dlng } }));
+  if (!loc || !jobs.length) return { next_stop: null, path: null };
+  const { leg } = await legsBetween([loc, ...jobs.flatMap((j) => (j.picked ? [j.dropoff] : [j.pickup, j.dropoff]))] as Array<{ lat: number; lng: number }>);
+  const stop = planRoute(loc as { lat: number; lng: number }, jobs, 3, 2, leg).stops[0]!;
+  return { next_stop: { order_id: stop.order_id, kind: stop.kind, lat: stop.lat, lng: stop.lng }, path: await pathThrough([loc as { lat: number; lng: number }, stop]) };
 }

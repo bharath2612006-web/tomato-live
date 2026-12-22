@@ -112,7 +112,7 @@ function deterministicText(question: string, trace: ToolTrace[]) {
   }
   if (pay) parts.push(pay.succeeded ? `Your payment of ₹${(pay.amount_paise / 100).toFixed(2)} succeeded.` : pay.payment_status === 'FAILED' ? 'Your payment failed; please retry payment.' : 'We have not received a successful payment for this order yet.');
   if (rider) {
-    if (rider.location) parts.push(`${rider.rider_name ?? 'Your rider'} is ${(rider.distance_to_customer_m / 1000).toFixed(1)} km from you, heading to the ${rider.heading_to}${rider.location_age_s > 20 ? ` (location last updated ${humanAge(rider.location_age_s)} ago)` : ''}.`);
+    if (rider.location) parts.push(`${rider.rider_name ?? 'Your rider'} is ${(rider.distance_to_customer_m / 1000).toFixed(1)} km from you in a straight line, heading to the ${rider.heading_to}${rider.location_age_s > 20 ? ` (location last updated ${humanAge(rider.location_age_s)} ago)` : ''}.`);
     else parts.push(rider.reason);
   }
   if (eta) parts.push(eta.eta_minutes != null ? `Estimated arrival in about ${eta.eta_minutes} min (${eta.confidence} confidence).` : `No reliable ETA yet: ${eta.note}`);

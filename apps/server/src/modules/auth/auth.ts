@@ -10,6 +10,8 @@ export type Actor = { id: string; role: Role };
 declare module 'fastify' {
   interface FastifyRequest {
     actor?: Actor;
+    /** Expiry of the presented access token (epoch ms); long-lived streams end with it. */
+    tokenExpiresAt?: number;
     rawBody?: Buffer;
   }
 }
@@ -27,12 +29,12 @@ export async function signToken(actor: Actor, ttlSeconds = config.JWT_TTL_SECOND
     .sign(key);
 }
 
-export async function verifyToken(token: string): Promise<Actor> {
+export async function verifyToken(token: string): Promise<Actor & { exp: number }> {
   try {
     const { payload } = await jwtVerify(token, key, { issuer: ISSUER, algorithms: ['HS256'] });
     const role = payload.role as Role;
     if (!payload.sub || !['CUSTOMER', 'RESTAURANT', 'RIDER', 'ADMIN'].includes(role)) throw unauthorized('Invalid token.');
-    return { id: payload.sub, role };
+    return { id: payload.sub, role, exp: (payload.exp ?? 0) * 1000 };
   } catch (e) {
     if (e instanceof AppError) throw e;
     if (e instanceof joseErrors.JWTExpired) throw new AppError(401, 'TOKEN_EXPIRED', 'Token has expired.');
@@ -48,7 +50,9 @@ export const verifyPassword = (hashed: string, pw: string) => verify(hashed, pw)
 export async function authenticate(req: FastifyRequest, _reply: FastifyReply) {
   const h = req.headers.authorization;
   if (!h || !/^Bearer\s+/i.test(h)) throw unauthorized();
-  req.actor = await verifyToken(h.replace(/^Bearer\s+/i, '').trim());
+  const { exp, ...actor } = await verifyToken(h.replace(/^Bearer\s+/i, '').trim());
+  req.actor = actor;
+  req.tokenExpiresAt = exp;
 }
 
 /** preHandler factory: require one of the roles (after authenticate). */

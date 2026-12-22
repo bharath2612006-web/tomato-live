@@ -2,15 +2,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type Role, type Session } from "./api";
+import { dropSession, readSessions, saveSession, subscribe, type Store } from "./auth-store";
 
-/**
- * Sessions are real JWT logins, kept per role so the ops, kitchen, rider and
- * customer views can run side by side in different tabs during a demo.
- */
-const KEY = "tomato.sessions.v1";
-
-type Store = Partial<Record<Role, Session>>;
-
+/** Real logins, kept per role so the ops, kitchen, rider and customer views can run side by side. */
 type Ctx = {
   ready: boolean;
   sessions: Store;
@@ -21,57 +15,22 @@ type Ctx = {
 
 const SessionContext = createContext<Ctx | null>(null);
 
-function read(): Store {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Store;
-    const now = Date.now();
-    for (const r of Object.keys(raw) as Role[]) if (!raw[r] || raw[r]!.expires_at < now) delete raw[r];
-    return raw;
-  } catch {
-    return {};
-  }
-}
-
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [sessions, setSessions] = useState<Store>({});
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setSessions(read());
+    setSessions(readSessions());
     setReady(true);
-    const onStorage = (e: StorageEvent) => e.key === KEY && setSessions(read());
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    return subscribe(() => setSessions(readSessions()));
   }, []);
 
-  const save = useCallback((s: Session) => {
-    const next = { ...read(), [s.user.role]: s };
-    localStorage.setItem(KEY, JSON.stringify(next));
-    setSessions(next);
-    return s;
-  }, []);
-
-  const login = useCallback(
-    async (email: string, password: string) => {
-      const r = await api<{ access_token: string; expires_in: number; user: Session["user"] }>("/api/auth/login", { body: { email, password } });
-      return save({ token: r.access_token, user: r.user, expires_at: Date.now() + r.expires_in * 1000 });
-    },
-    [save],
-  );
-
-  const register = useCallback(
-    async (input: { name: string; email: string; password: string }) => {
-      const r = await api<{ access_token: string; expires_in: number; user: Session["user"] }>("/api/auth/register", { body: input });
-      return save({ token: r.access_token, user: r.user, expires_at: Date.now() + r.expires_in * 1000 });
-    },
-    [save],
-  );
-
+  const login = useCallback(async (email: string, password: string) => saveSession(await api("/api/auth/login", { body: { email, password } })), []);
+  const register = useCallback(async (input: { name: string; email: string; password: string }) => saveSession(await api("/api/auth/register", { body: input })), []);
   const logout = useCallback((role: Role) => {
-    const next = read();
-    delete next[role];
-    localStorage.setItem(KEY, JSON.stringify(next));
-    setSessions(next);
+    dropSession(role);
+    // Ends the session on the server too, so the refresh cookie is worthless even if it was copied.
+    void api("/api/auth/logout", { body: { role } }).catch(() => undefined);
   }, []);
 
   const value = useMemo(() => ({ ready, sessions, login, logout, register }), [ready, sessions, login, logout, register]);

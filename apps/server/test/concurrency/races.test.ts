@@ -104,6 +104,30 @@ describe('concurrency: expiry, cancellation, delivery', () => {
     expect(accepted + expired).toBe(12);
   });
 
+  it('5b. accepts landing exactly on the deadline are never recorded after it', async () => {
+    const n = 60;
+    const a = await actors({ riders: n, near: uniqueCenter(), capacity: 1 });
+    const token = new Map(a.riders.map((r) => [r.id, r.token]));
+    for (let round = 0; round < 3; round++) {
+      const offers = await Promise.all(Array.from({ length: n / 3 }, async () => {
+        const o = await readyOrder(a.customers[0]!, a.restaurants[0]!);
+        const d = await dispatch(o.id);
+        if (d.result !== 'offered') throw new Error('no offer');
+        return d;
+      }));
+      // All offers share one deadline; accepts sweep across it in 1 ms steps.
+      const ids = offers.map((d) => d.offer_id);
+      await pool.query(`update dispatch_offers set expires_at = clock_timestamp() + interval '60 milliseconds' where id = any($1::uuid[])`, [ids]);
+      const res = await Promise.all(offers.map(async (d, i) => {
+        await new Promise((r) => setTimeout(r, 40 + i));
+        return api('POST', `/api/riders/${d.rider_id}/offers/${d.offer_id}/accept`, { token: token.get(d.rider_id)! });
+      }));
+      const rows = (await pool.query(`select id, status, responded_at > expires_at late from dispatch_offers where id = any($1::uuid[])`, [ids])).rows;
+      expect(rows.filter((r) => r.status === 'ACCEPTED' && r.late)).toEqual([]);
+      expect(rows.filter((r) => r.status === 'ACCEPTED')).toHaveLength(res.filter((r) => r.status === 200).length);
+    }
+  });
+
   it('8b. a late accept is rejected even if the expiry job never ran (DB clock decides)', async () => {
     const a = await actors({ riders: 1, near: uniqueCenter() });
     const rd = a.riders[0]!;

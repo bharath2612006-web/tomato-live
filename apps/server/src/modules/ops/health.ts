@@ -3,6 +3,7 @@ import { pool } from '../../db/pool';
 import { redis } from '../../lib/redis';
 import { registry } from '../../lib/metrics';
 import { config } from '../../config';
+import { routingStatus } from '../../lib/routing';
 import { AppError } from '../../lib/errors';
 
 async function check<T>(fn: () => Promise<T>) {
@@ -36,7 +37,7 @@ export async function healthRoutes(app: FastifyInstance) {
     return {
       status: ok ? (worker.status === 'up' ? 'ok' : 'degraded') : 'down',
       version: '1.0.0', uptime_s: Math.round(process.uptime()),
-      components: { api: { status: 'up' }, database: db, redis: rd, worker },
+      components: { api: { status: 'up' }, database: db, redis: rd, worker, routing: { status: routingStatus() } },
       features: { eval_endpoints: config.ENABLE_EVAL_ENDPOINTS, batching: config.BATCHING_ENABLED, surge: config.SURGE_ENABLED, rate_limit: config.RATE_LIMIT_ENABLED, llm: config.LLM_PROVIDER !== 'none' && !!config.LLM_API_KEY },
     };
   });

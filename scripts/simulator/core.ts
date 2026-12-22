@@ -17,7 +17,7 @@ export type SimConfig = {
   orders: number;
   durationSec: number;           // orders arrive uniformly over this window
   riderCapacity: number;
-  riderSpeedMps: number;         // simulated speed (fast-forward for demos)
+  riderSpeedMps: number;         // simulated speed along the road path (fast-forward for demos)
   pingIntervalSec: number;       // location ping period (brief: 5s)
   acceptProbability: number;     // chance a rider accepts an offer (else ignores -> expiry)
   rejectProbability: number;     // chance a rider explicitly rejects
@@ -42,20 +42,20 @@ export type Actor = { id: string; token: string; capacity?: number; location?: {
 export type Actors = { riders: Actor[]; restaurants: Actor[]; customers: Actor[] };
 
 export const PRESETS: Record<string, Partial<SimConfig> & { label: string; description: string }> = {
-  quick: { label: 'Quick demo', description: '10 riders, 20 orders over 40 s', riders: 10, restaurants: 4, customers: 20, orders: 20, durationSec: 40, riderSpeedMps: 60 },
+  quick: { label: 'Quick demo', description: '10 riders, 20 orders over 40 s', riders: 10, restaurants: 4, customers: 20, orders: 20, durationSec: 40, riderSpeedMps: 95 },
   standard: { label: 'Standard simulation', description: '100 riders, 200 orders over 120 s', riders: 100, restaurants: 10, customers: 200, orders: 200, durationSec: 120 },
   eval: { label: 'AccioJob evaluation', description: '100 riders, 300 orders in 120 s, capacity 2', riders: 100, restaurants: 10, customers: 200, orders: 300, durationSec: 120, duplicateAcceptProbe: true, lateAcceptProbe: true },
   peak: { label: 'Peak hour', description: 'High demand, limited riders (40 riders, 250 orders)', riders: 40, restaurants: 12, customers: 200, orders: 250, durationSec: 90 },
   shortage: { label: 'Rider shortage', description: 'More orders than capacity (15 riders, 120 orders)', riders: 15, restaurants: 6, customers: 100, orders: 120, durationSec: 60 },
   timeout: { label: 'Offer timeout', description: 'Riders ignore 40% of offers (30 s expiry, then next rider)', riders: 30, restaurants: 6, customers: 60, orders: 60, durationSec: 60, acceptProbability: 0.6, lateAcceptProbe: true },
   concurrency: { label: 'Concurrency stress', description: 'Parallel duplicate accepts and late accepts on every offer', riders: 60, restaurants: 8, customers: 150, orders: 200, durationSec: 60, duplicateAcceptProbe: true, lateAcceptProbe: true },
-  batching: { label: 'Batching demonstration', description: 'Few riders, clustered restaurants and customers', riders: 8, restaurants: 2, customers: 30, orders: 30, durationSec: 40, radiusM: 900, riderSpeedMps: 25 },
+  batching: { label: 'Batching demonstration', description: 'Few riders, clustered restaurants and customers', riders: 8, restaurants: 2, customers: 30, orders: 30, durationSec: 40, radiusM: 900, riderSpeedMps: 40 },
   payments: { label: 'Payment security', description: '20% failed payments; forged, stale, tampered and replayed webhooks on every 2nd order', riders: 10, restaurants: 3, customers: 20, orders: 20, durationSec: 30, paymentSuccessProbability: 0.8, paymentSecurityProbe: true },
 };
 
 export const DEFAULTS: Omit<SimConfig, 'apiUrl' | 'webhookSecret'> = {
   riders: 100, restaurants: 10, customers: 200, orders: 300, durationSec: 120, riderCapacity: 2,
-  riderSpeedMps: 45, pingIntervalSec: 5, acceptProbability: 0.95, rejectProbability: 0.02, paymentSuccessProbability: 1,
+  riderSpeedMps: 70, pingIntervalSec: 5, acceptProbability: 0.95, rejectProbability: 0.02, paymentSuccessProbability: 1,
   prepSeconds: [3, 8], riderOfflineProbability: 0, center: { lat: 12.9716, lng: 77.5946 }, radiusM: 3000, seed: 42,
   lateAcceptProbe: false, duplicateAcceptProbe: false, paymentSecurityProbe: false, graceSec: 240,
 };
@@ -77,6 +77,21 @@ function step(a: { lat: number; lng: number }, b: { lat: number; lng: number }, 
   if (d <= m) return { ...b };
   const f = m / d;
   return { lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f };
+}
+type Nav = { stops: string; target: string | null; line: Array<{ lat: number; lng: number }> };
+/** Advance m metres along the remaining path (consumed in place), then straight to the stop itself. */
+function drive(a: { lat: number; lng: number }, line: Nav['line'], end: { lat: number; lng: number }, m: number) {
+  let pos = a;
+  while (m > 0) {
+    const to = line[0] ?? end;
+    const d = dist(pos, to);
+    if (d > m) return step(pos, to, m);
+    pos = { ...to };
+    m -= d;
+    if (!line.length) break;
+    line.shift();
+  }
+  return pos;
 }
 function jitter(c: { lat: number; lng: number }, r: number, rnd: () => number) {
   const rr = r * Math.sqrt(rnd()), t = 2 * Math.PI * rnd();
@@ -119,6 +134,9 @@ function emptyMetrics() {
     /** Orders still in flight when the run ended, cancelled afterwards so no orphans remain (not part of the results). */
     cancelled_at_end: 0,
     waiting_for_capacity: 0,
+    /** Trips to a stop driven along a routed road path / in a straight line (no route available). */
+    road_routes: 0,
+    straight_routes: 0,
     location_pings: 0,
     location_ping_errors: 0,
     failed_requests: 0,
@@ -190,13 +208,13 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   }
 
   type RiderState = {
-    a: Actor; pos: { lat: number; lng: number }; holding: Map<string, OrderState>; silentUntil: number; seenOffers: Set<string>;
+    a: Actor; pos: { lat: number; lng: number }; nav: Nav | null; holding: Map<string, OrderState>; silentUntil: number; seenOffers: Set<string>;
   };
   type OrderState = {
     id: string; total: number; customer: Actor; restaurant: Actor; status: string;
     pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number }; readyAt?: number; firstOfferAt?: number; assignedAt?: number; rider?: string;
   };
-  const riders: RiderState[] = actors.riders.map((a) => ({ a, pos: a.location ?? jitter(cfg.center, cfg.radiusM, rnd), holding: new Map(), silentUntil: 0, seenOffers: new Set() }));
+  const riders: RiderState[] = actors.riders.map((a) => ({ a, pos: a.location ?? jitter(cfg.center, cfg.radiusM, rnd), nav: null, holding: new Map(), silentUntil: 0, seenOffers: new Set() }));
   const orders = new Map<string, OrderState>();
   const acceptedBy = new Map<string, string>(); // order -> rider (first successful accept)
 
@@ -238,8 +256,18 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
       const targets: Array<{ o: OrderState; kind: 'pickup' | 'dropoff'; p: { lat: number; lng: number } }> = [];
       for (const o of r.holding.values()) targets.push(o.status === 'PICKED_UP' ? { o, kind: 'dropoff', p: o.dropoff } : { o, kind: 'pickup', p: o.pickup });
       targets.sort((x, y) => dist(r.pos, x.p) - dist(r.pos, y.p));
-      const next = targets[0];
-      if (next && !silent) r.pos = step(r.pos, next.p, cfg.riderSpeedMps * (tick / 1000));
+      // Ask the API for directions whenever our set of stops changes, and drive that road path, so the
+      // marker, the planned stop order and the ETA all describe the same trip.
+      const stops = targets.map((t) => `${t.o.id}:${t.kind}`).sort().join();
+      if (targets.length && !silent && r.nav?.stops !== stops) {
+        const n = await http('GET', `/api/riders/${r.a.id}/navigation`, r.a.token);
+        const s = n.data?.next_stop;
+        const line = (n.data?.path?.coordinates ?? []).map(([lng, lat]: [number, number]) => ({ lat, lng }));
+        r.nav = { stops, target: s ? `${s.order_id}:${String(s.kind).toLowerCase()}` : null, line: line.slice(1) };
+        if (n.data?.path?.basis === 'road_route') m.road_routes++; else m.straight_routes++;
+      }
+      const next = targets.find((t) => `${t.o.id}:${t.kind}` === r.nav?.target) ?? targets[0];
+      if (next && !silent) r.pos = drive(r.pos, r.nav?.line ?? [], next.p, cfg.riderSpeedMps * (tick / 1000));
 
       if (!silent && now - lastPing >= cfg.pingIntervalSec * 1000) {
         lastPing = now;

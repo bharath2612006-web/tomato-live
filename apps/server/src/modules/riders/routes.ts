@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { doc, idParams, parse, uuid } from '../../lib/http';
 import { rateLimit } from '../../lib/ratelimit';
 import { actorOf, assertSelf, authenticate, requireRole } from '../auth/auth';
-import { acceptOffer, ingestLocation, listOffers, LocationBody, rejectOffer, riderProfile, setAvailability } from './service';
+import { acceptOffer, ingestLocation, listOffers, LocationBody, navigation, rejectOffer, riderProfile, setAvailability } from './service';
 
 const OfferParams = z.object({ id: uuid, offerId: uuid });
 
@@ -42,6 +42,18 @@ export async function riderRoutes(app: FastifyInstance) {
     const { id } = parse(idParams, req.params);
     assertSelf(actorOf(req), id, { allowAdmin: true });
     return riderProfile(id);
+  });
+
+  app.get('/api/riders/:id/navigation', {
+    preHandler: [authenticate, requireRole('RIDER')],
+    schema: doc({
+      tags: ['Riders'], summary: 'Next stop and the road path to it', params: idParams,
+      description: '`path.coordinates` is `[lng, lat]` pairs. `path.basis` is `road_route`, or `estimated_road_distance` (a straight line) when no road route is available. Both fields are null without active orders.',
+    }),
+  }, async (req) => {
+    const { id } = parse(idParams, req.params);
+    assertSelf(actorOf(req), id);
+    return navigation(id);
   });
 
   app.get('/api/riders/:id/offers', {

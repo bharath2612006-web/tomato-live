@@ -2,6 +2,7 @@ import { locationPool, pool, type Db } from '../../db/pool';
 import { Coalescer } from '../../lib/coalesce';
 import { logger } from '../../lib/logger';
 import { redis } from '../../lib/redis';
+import { legsBetween } from '../../lib/routing';
 import { computeEta, smoothEta, type Eta } from './eta';
 import type { Job } from '../dispatch/route-planner';
 
@@ -36,9 +37,16 @@ export async function etaForOrder(orderRow: any, rider: { lat: number; lng: numb
   const co: Job[] = coRows.filter((c) => c.id !== orderRow.id).map((c) => ({
     order_id: c.id, picked: c.status === 'PICKED_UP', pickup: { lat: c.plat, lng: c.plng }, dropoff: { lat: c.dlat, lng: c.dlng },
   }));
+  const pickup = { lat: orderRow.plat, lng: orderRow.plng }, dropoff = { lat: orderRow.dlat, lng: orderRow.dlng };
+  const finished = orderRow.status === 'DELIVERED' || orderRow.status === 'CANCELLED' || orderRow.status === 'PLACED';
+  const legs = finished ? undefined : await legsBetween([
+    ...(rider ? [{ lat: rider.lat, lng: rider.lng }] : []),
+    ...(orderRow.status === 'PICKED_UP' ? [] : [pickup]), dropoff,
+    ...co.flatMap((c) => (c.picked ? [c.dropoff] : [c.pickup, c.dropoff])),
+  ]);
   const raw = computeEta({
     order_id: orderRow.id, status: orderRow.status, prep_minutes: orderRow.prep_minutes, accepted_at: orderRow.accepted_at,
-    pickup: { lat: orderRow.plat, lng: orderRow.plng }, dropoff: { lat: orderRow.dlat, lng: orderRow.dlng }, rider, co_jobs: co,
+    pickup, dropoff, rider, co_jobs: co, legs,
   });
   const key = `eta:${orderRow.id}`;
   const prev = await redis.hgetall(key).catch(() => ({} as Record<string, string>));

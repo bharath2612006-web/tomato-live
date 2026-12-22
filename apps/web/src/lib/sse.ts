@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { API_URL } from "./api";
+import { API_URL, claims, currentToken } from "./api";
 
 export type SseStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed" | "error";
 export type SseMessage = { event: string; data: any; id?: string };
@@ -9,7 +9,8 @@ export type SseMessage = { event: string; data: any; id?: string };
 /**
  * Fetch-based Server-Sent Events: lets us send `Authorization: Bearer` instead
  * of putting a long-lived JWT in a URL (EventSource cannot set headers).
- * Reconnects with backoff and resumes with Last-Event-ID.
+ * Reconnects with backoff and resumes with Last-Event-ID. The server ends a stream when its access
+ * token expires; the next connection uses a renewed one. Renewal itself never restarts the stream.
  */
 export function useEventStream(
   path: string | null,
@@ -20,16 +21,21 @@ export function useEventStream(
   const [status, setStatus] = useState<SseStatus>("idle");
   const handler = useRef(onMessage);
   handler.current = onMessage;
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  // Restart for a different user, not for a renewed token of the same one.
+  const userId = token ? claims(token).sub : undefined;
   const endOn = (opts.endOn ?? []).join(",");
 
   useEffect(() => {
-    if (!path || !token) {
+    if (!path || !userId) {
       setStatus("idle");
       return;
     }
     let stopped = false;
     let lastId: string | undefined;
     let attempt = 0;
+    let rejected: string | undefined;
     let ctrl: AbortController | null = null;
     const terminal = new Set(endOn ? endOn.split(",") : []);
 
@@ -39,11 +45,21 @@ export function useEventStream(
         setStatus(attempt === 0 ? "connecting" : "reconnecting");
         let ended = false;
         try {
+          const bearer = tokenRef.current ? await currentToken(tokenRef.current, rejected) : null;
+          if (stopped) return;
+          if (!bearer) {
+            setStatus("error");
+            return;
+          }
           const res = await fetch(`${API_URL}${path}`, {
-            headers: { authorization: `Bearer ${token}`, accept: "text/event-stream", ...(lastId ? { "last-event-id": lastId } : {}) },
+            headers: { authorization: `Bearer ${bearer}`, accept: "text/event-stream", ...(lastId ? { "last-event-id": lastId } : {}) },
             signal: ctrl.signal,
             cache: "no-store",
           });
+          if (res.status === 401 && rejected !== bearer) {
+            rejected = bearer; // renew once, then retry at once
+            continue;
+          }
           if (res.status === 401 || res.status === 403 || res.status === 404) {
             setStatus("error");
             return;
@@ -51,6 +67,7 @@ export function useEventStream(
           if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
           setStatus("open");
           attempt = 0;
+          rejected = undefined;
           const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
           let buf = "";
           for (;;) {
@@ -69,7 +86,7 @@ export function useEventStream(
                 else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
                 else if (line.startsWith("id:")) id = line.slice(3).trim();
               }
-              if (!data.length) continue;
+              if (!data.length || event === "token_expired") continue;
               if (id) lastId = id;
               let parsed: any = data.join("\n");
               try {
@@ -99,7 +116,7 @@ export function useEventStream(
       stopped = true;
       ctrl?.abort();
     };
-  }, [path, token, endOn]);
+  }, [path, userId, endOn]);
 
   return status;
 }

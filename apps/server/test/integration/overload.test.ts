@@ -19,7 +19,9 @@ describe('location group commit', () => {
       ping(r, { lat: c.lat, lng: c.lng + i * 1e-4, recorded_at: t }),
       ping(r, { lat: c.lat + 0.01, lng: c.lng + i * 1e-4, recorded_at: t + 1000 }),
     ]));
-    expect(res.every((r) => r.status === 202 && r.body.applied)).toBe(true);
+    expect(res.every((r) => r.status === 202)).toBe(true);
+    // Requests race, so an older fix may arrive second and is then correctly not applied. The newest always is.
+    expect(res.filter((_, i) => i % 2 === 1).every((r) => r.body.applied)).toBe(true);
     const rows = (await pool.query(`select rider_id, ST_Y(location::geometry) lat, ST_X(location::geometry) lng from rider_locations where rider_id = any($1::uuid[])`, [a.riders.map((r) => r.id)])).rows;
     const by = new Map(rows.map((x) => [x.rider_id, x]));
     a.riders.forEach((r, i) => {

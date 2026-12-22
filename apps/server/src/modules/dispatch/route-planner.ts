@@ -1,4 +1,5 @@
 import { roadDistance, travelMinutes, type LatLng } from '../../lib/geo';
+import type { LegCost } from '../../lib/routing';
 
 /** A delivery job on a rider's route. picked=true means only the dropoff remains. */
 export type Job = { order_id: string; pickup: LatLng; dropoff: LatLng; picked: boolean };
@@ -9,8 +10,9 @@ export type Plan = { stops: Stop[]; total_m: number; arrival_min: Record<string,
  * Best stop sequence for a rider (exhaustive search over precedence-feasible
  * orders: each PICKUP before its DROPOFF). Riders carry <= capacity orders
  * (2 by default -> at most 4 stops -> 6 feasible sequences), so this is exact.
+ * Pure: leg costs are looked up beforehand (routing.ts) or estimated.
  */
-export function planRoute(start: LatLng, jobs: Job[], pickupOverheadMin = 3, dropoffOverheadMin = 2): Plan {
+export function planRoute(start: LatLng, jobs: Job[], pickupOverheadMin = 3, dropoffOverheadMin = 2, leg: LegCost = roadDistance): Plan {
   const stops: Array<{ order_id: string; kind: 'PICKUP' | 'DROPOFF'; p: LatLng }> = [];
   for (const j of jobs) {
     if (!j.picked) stops.push({ order_id: j.order_id, kind: 'PICKUP', p: j.pickup });
@@ -27,7 +29,7 @@ export function planRoute(start: LatLng, jobs: Job[], pickupOverheadMin = 3, dro
     const arrival: Record<string, number> = {};
     for (const i of seq) {
       const s = stops[i]!;
-      const d = roadDistance(pos, s.p);
+      const d = leg(pos, s.p);
       m += d;
       min += travelMinutes(d);
       out.push({ order_id: s.order_id, kind: s.kind, lat: s.p.lat, lng: s.p.lng, at_m: Math.round(m), at_min: Math.round(min * 10) / 10 });

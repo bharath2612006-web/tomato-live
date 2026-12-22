@@ -1,6 +1,7 @@
 import { config } from '../../config';
 import { haversine, roadDistance, travelMinutes, type LatLng } from '../../lib/geo';
 import { planRoute, type Job } from '../dispatch/route-planner';
+import type { Basis, Legs } from '../../lib/routing';
 
 export type EtaInput = {
   order_id: string;
@@ -12,6 +13,8 @@ export type EtaInput = {
   rider?: { lat: number; lng: number; last_seen: string | Date } | null;
   /** Other orders on the same rider (batched route), excluding this one. */
   co_jobs?: Job[];
+  /** Leg distances from the routing engine; estimated when absent. */
+  legs?: Legs;
   now?: number;
 };
 
@@ -22,7 +25,8 @@ export type Eta = {
   eta_at: string | null;
   remaining_m: number | null;
   confidence: 'high' | 'medium' | 'low' | 'none';
-  basis: 'estimated_road_distance';
+  /** road_route: distances along real roads. estimated_road_distance: straight line x ROAD_FACTOR. */
+  basis: Basis;
   location_age_s: number | null;
   stale_location: boolean;
   batched: boolean;
@@ -35,13 +39,16 @@ const STALE_AFTER_S = 20;
 /** ETA from real data only. When inputs are insufficient it returns null rather than guessing. */
 export function computeEta(i: EtaInput): Eta {
   const now = i.now ?? Date.now();
-  const base = { order_id: i.order_id, basis: 'estimated_road_distance' as const, batched: false, location_age_s: null, stale_location: false };
+  const leg = i.legs?.leg ?? roadDistance;
+  const basis: Basis = i.legs?.basis ?? 'estimated_road_distance';
+  const by = basis === 'road_route' ? 'by road' : 'estimated';
+  const base = { order_id: i.order_id, basis, batched: false, location_age_s: null, stale_location: false };
   const make = (stage: Eta['stage'], minutes: number | null, remaining: number | null, confidence: Eta['confidence'], note: string, extra: Partial<Eta> = {}): Eta => ({
     ...base, stage, eta_minutes: minutes == null ? null : Math.max(1, Math.round(minutes)),
     eta_at: minutes == null ? null : new Date(now + minutes * 60_000).toISOString(),
     remaining_m: remaining == null ? null : Math.round(remaining), confidence, note, ...extra,
   });
-  const trip = roadDistance(i.pickup, i.dropoff);
+  const trip = leg(i.pickup, i.dropoff);
 
   switch (i.status) {
     case 'DELIVERED':
@@ -53,7 +60,7 @@ export function computeEta(i: EtaInput): Eta {
       const elapsed = i.accepted_at ? (now - new Date(i.accepted_at).getTime()) / 60_000 : 0;
       const prepLeft = Math.max(1, i.prep_minutes - elapsed);
       return make('PREPARING', prepLeft + FIND_RIDER_ALLOWANCE_MIN + config.PICKUP_OVERHEAD_MIN + travelMinutes(trip), trip, 'low',
-        `Kitchen prep (~${Math.round(prepLeft)} min left) + rider assignment + ${(trip / 1000).toFixed(1)} km delivery.`);
+        `Kitchen prep (~${Math.round(prepLeft)} min left) + rider assignment + ${(trip / 1000).toFixed(1)} km delivery (${by}).`);
     }
   }
 
@@ -74,7 +81,7 @@ export function computeEta(i: EtaInput): Eta {
   }
   const me: Job = { order_id: i.order_id, pickup: i.pickup, dropoff: i.dropoff, picked: pickedUp };
   const jobs = [me, ...(i.co_jobs ?? [])];
-  const plan = planRoute({ lat: i.rider.lat, lng: i.rider.lng }, jobs, config.PICKUP_OVERHEAD_MIN);
+  const plan = planRoute({ lat: i.rider.lat, lng: i.rider.lng }, jobs, config.PICKUP_OVERHEAD_MIN, 2, leg);
   let minutes = plan.arrival_min[i.order_id] ?? 0;
   const myDrop = plan.stops.find((s) => s.order_id === i.order_id && s.kind === 'DROPOFF');
   const remaining = myDrop?.at_m ?? haversine(i.rider, i.dropoff);
@@ -82,7 +89,7 @@ export function computeEta(i: EtaInput): Eta {
   if (stale) minutes += Math.min(age / 60, 5) * 0.5;
   const confidence: Eta['confidence'] = stale ? 'medium' : 'high';
   const batched = jobs.length > 1;
-  const note = `${pickedUp ? 'Rider heading to you' : 'Rider heading to the restaurant'}${batched ? ` (route shared with ${jobs.length - 1} other order${jobs.length > 2 ? 's' : ''})` : ''}; ${(remaining / 1000).toFixed(1)} km remaining at ~${config.AVG_SPEED_KMPH} km/h${stale ? `; last location ${Math.round(age)} s old` : ''}.`;
+  const note = `${pickedUp ? 'Rider heading to you' : 'Rider heading to the restaurant'}${batched ? ` (route shared with ${jobs.length - 1} other order${jobs.length > 2 ? 's' : ''})` : ''}; ${(remaining / 1000).toFixed(1)} km remaining (${by}) at ~${config.AVG_SPEED_KMPH} km/h${stale ? `; last location ${Math.round(age)} s old` : ''}.`;
   return make(pickedUp ? 'TO_CUSTOMER' : 'TO_RESTAURANT', minutes, remaining, confidence, note, {
     location_age_s: Math.round(age), stale_location: stale, batched,
   });
