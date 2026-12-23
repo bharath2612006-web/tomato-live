@@ -10,7 +10,8 @@ Open http://localhost:3200. Every demo account uses the password **`Tomato@123`*
 | Rider | `ravi@…`, `meena@…`, `arjun@…`, `fatima@…`, `kiran@…`, `deepa@…` | `/rider` |
 | Customer | `asha@…`, `vikram@…` | `/customer` |
 
-The role switcher in the top bar signs in for real (JWT per role, stored per tab-group).
+The account menu (person icon, top right) switches between the demo roles with real sign-ins, changes
+between light and dark, and signs out. For road routes on the maps, run `pnpm routing:setup && pnpm routing:up` once.
 Open four windows side by side for the full story.
 
 ## 5-minute live demo
@@ -20,17 +21,18 @@ Open four windows side by side for the full story.
 2. **Customer** (`/customer`, Asha). Pick Indiranagar Biryani, add two items, then
    **Place order & pay**. The mock provider signs a real webhook server-side, and the
    timeline ticks *Payment verified*.
-3. **Restaurant** (`/restaurant`, biryani). The order appears in *Incoming* without a
+3. **Restaurant** (`/restaurant`, biryani). The order appears in *New* without a
    refresh. **Accept**, then **Mark ready**. The customer's ETA changes stage immediately.
 4. **Rider** (`/rider`, Ravi). Go online (simulated location is labelled). Within about a
    second an offer card appears with a 30 s countdown from the server's `expires_at`.
    **Accept**. The simulated position drives toward the next stop by itself (turn on
-   *Fast-forward ×4 (demo)* to speed it up). Every step is a real `POST /api/riders/:id/location`
+   *Fast-forward simulated movement* to speed it up). Every step is a real `POST /api/riders/:id/location`
    ping, which moves the marker on the customer's map while the ETA counts down.
-5. **Picked up**, then **Delivered**. The customer sees *Delivered at …*, the rider's
-   capacity bar empties, and the ops feed shows each event.
+5. **Picked up**, then **Mark delivered**. The customer sees *Delivered at …*, the rider's
+   carried orders drop to 0, and the ops feed shows each event.
 6. **Support** (customer order page, ask "why is it late?"). The answer cites facts from
-   tool calls. With no LLM key it's labelled *deterministic*.
+   tool calls. With no LLM key it's labelled as an automatic
+   answer without a language model.
 
 ## Things worth showing an interviewer
 
@@ -41,7 +43,9 @@ Open four windows side by side for the full story.
   capacity violations 0, late accepts rejected. Download the JSON report afterwards.
 - **Payment security** preset: forged, stale, tampered and replayed webhooks, all rejected
   and counted.
-- **System** (`/ops/system`): queue depths, worker heartbeat, outbox lag, and the
+- **Two instances and a crash:** `scripts/load-tests/multi-instance.sh failover` kills one API and one
+  worker in the middle of the evaluator scenario. Run `… down` afterwards to return to the normal app.
+- **System health** (`/ops/system`): queue depths, worker heartbeat, outbox lag, and the
   invariant queries with a re-run button.
 - **Swagger:** http://localhost:4100/docs
 

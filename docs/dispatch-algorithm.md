@@ -92,8 +92,9 @@ prioritizes long-waiting orders.
 `route-planner.ts`:
 
 - `planRoute(start, jobs)` enumerates the feasible stop sequences (each pickup before its
-  drop-off) for up to two orders and picks the shortest. Distances are road-approximated:
-  haversine × `ROAD_FACTOR` 1.35. Times use `AVG_SPEED_KMPH` 22 plus pickup (3 min) and
+  drop-off) for up to two orders and picks the shortest. In dispatch, distances are
+  estimated as haversine × `ROAD_FACTOR` 1.5, because the transaction must not wait for a
+  network service. The accepted route shown to people uses OSRM when it runs. Times use `AVG_SPEED_KMPH` 22 plus pickup (3 min) and
   drop-off (2 min) overhead.
 - `checkBatch(rider, existing, job, limits)` accepts the new order only if all three hold:
   - pickup gap ≤ `BATCH_MAX_PICKUP_GAP_M` (1500 m) from the rider or an un-picked pickup,

@@ -2,11 +2,23 @@
 
 ## Authentication and authorization
 
-- JWT HS256 (`jose`), issuer-checked. Default TTL 12 h; evaluator tokens last 48 h.
+- JWT HS256 (`jose`), issuer-checked. Access tokens last 15 minutes; evaluator tokens last 48 h,
+  because the evaluator has no way to renew them.
   `JWT_SECRET` must be at least 16 characters, and the app **refuses to start in
   production** with the dev default.
 - Passwords are hashed with **argon2id** (`@node-rs/argon2`). Login runs a dummy hash for
   unknown emails, so timing doesn't reveal which accounts exist.
+- **Refresh sessions** (`modules/auth/sessions.ts`). Login also starts a session with a random
+  256-bit refresh token. Only its SHA-256 hash is stored.
+  - Each refresh token works once and is replaced at every renewal. It lapses after 7 idle
+    days, and the session ends after 30 days whatever the activity.
+  - Presenting a used token again means two parties hold it, so the whole session is revoked
+    and audited. A 10-second grace window covers a client whose response was lost.
+  - Browsers hold it in an HttpOnly, SameSite=Lax cookie limited to `/api/auth`, one per role.
+    Scripts can't read it, and requests from origins outside `CORS_ORIGINS` are refused.
+    Other clients can ask for it in the body with `include_refresh_token: true`.
+  - `logout` ends one session, `logout-all` ends every session of the account. An access token
+    that was already issued stays valid until it expires (15 minutes at most).
 - Roles: CUSTOMER, RESTAURANT, RIDER, ADMIN. Guards: `authenticate`, `requireRole()`, and
   per-resource ownership checks:
   - orders: `assertCanView()` returns **404, not 403**, for other people's orders, so IDs can't be probed (IDOR),
@@ -64,6 +76,7 @@ riders behind one evaluator IP are never throttled as a single client.
 | Bucket | Limit | Key |
 | --- | --- | --- |
 | auth (login/register) | 30/min | IP |
+| refresh | 120/min | IP |
 | order create | 600/min (one evaluator customer can create 300 in 2 min) | actor |
 | rider location | 90/min (normal is 12/min) | actor |
 | support | 20/min | actor |
@@ -93,6 +106,8 @@ Therefore an evaluation deployment must:
 
 ## Known gaps
 
-- No refresh tokens: sessions simply expire (12 h).
+- Access tokens are stateless, so logout can't cancel one early (15 minutes at most).
+- The browser app keeps its current access token in `localStorage`, so a script injection could
+  use it until it expires. The refresh token stays out of reach.
 - Demo accounts share one documented password and are meant for local use only.
 - There's no per-user audit log of admin reads, only of state changes.

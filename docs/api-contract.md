@@ -21,7 +21,7 @@ Stack traces and SQL never leak; 5xx responses return `INTERNAL_ERROR`.
 | Status | Typical codes |
 | --- | --- |
 | 400 | `VALIDATION_ERROR`, `IDEMPOTENCY_KEY_REQUIRED`, `MALFORMED_SIGNATURE`, `MISSING_SIGNATURE`, `INVALID_PAYLOAD` |
-| 401 | `UNAUTHORIZED` (missing token), `INVALID_TOKEN`, `TOKEN_EXPIRED`, `INVALID_SIGNATURE`, `STALE_TIMESTAMP` |
+| 401 | `UNAUTHORIZED` (missing token), `INVALID_TOKEN`, `TOKEN_EXPIRED`, `INVALID_REFRESH_TOKEN`, `INVALID_SIGNATURE`, `STALE_TIMESTAMP` |
 | 403 | `FORBIDDEN`, `NOT_ASSIGNED_RIDER` |
 | 404 | `ORDER_NOT_FOUND` (also returned for other people's orders, to avoid leaking existence), `OFFER_NOT_FOUND` |
 | 409 | `IDEMPOTENCY_KEY_REUSED`, `INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `PAYMENT_ALREADY_PROCESSED` |
@@ -203,7 +203,11 @@ or when the assigned rider has been silent longer than the offline threshold.
 
 ## Other endpoints (used by the frontend; all in `/docs`)
 
-- Auth: `POST /api/auth/login`, `POST /api/auth/register` (customer), `GET /api/auth/me`
+- Auth: `POST /api/auth/login`, `POST /api/auth/register` (customer), `GET /api/auth/me`. Login returns a
+  15-minute access token (`expires_in: 900`) and sets a refresh cookie; `include_refresh_token: true` also returns
+  the refresh token in the body. `POST /api/auth/refresh` with `{"role": "CUSTOMER"}` (cookie) or
+  `{"refresh_token": "…"}` returns a new pair; `POST /api/auth/logout` and `/logout-all` end sessions.
+  Evaluator tokens from `/api/eval/actors` last 48 h and need no renewal.
 - Catalogue: `GET /api/restaurants?lat&lng`, `GET /api/restaurants/:id`
 - Orders: `GET /api/orders` (scoped to the caller), `GET /api/orders/:id/timeline`
 - Payments (local mock provider, `MOCK_PAYMENTS_ENABLED`): `POST /api/payments/mock/checkout`, `POST /api/payments/mock/security-scenarios`. Both sign server-side and call the real webhook; the browser never sees the secret.

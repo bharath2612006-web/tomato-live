@@ -61,8 +61,11 @@ const PHONE = { width: 390, height: 844 };
 const [admin, asha, biryani, ravi] = await Promise.all(["admin", "asha", "biryani", "ravi"].map((n) => login(`${n}@demo.tomato.live`)));
 let orderId;
 const ONLY_OPS = process.env.ONLY === "ops"; // recapture just the operations screens
+const ONLY_ORDER = process.env.ONLY === "order"; // recapture just the rider, customer and kitchen screens
 try {
   if (!ONLY_OPS) {
+  // Start Ravi 1.6 km from the kitchen, wherever the previous run left them.
+  await api(`/api/riders/${ravi.user.id}/location`, { token: ravi.token, body: { lat: 12.9632, lng: 77.6296 } });
   // 1) Rider online in the phone app (real location pings from the page).
   const rider = await pageAs("RIDER", ravi, PHONE);
   await rider.goto(WEB + "/rider");
@@ -83,12 +86,15 @@ try {
   // 3) The dispatch worker offers it to the nearest rider: Ravi sees the countdown.
   const offer = rider.getByRole("alert", { name: `Incoming offer for order #${orderId.slice(0, 8)}` });
   await offer.waitFor({ timeout: 60_000 });
+  // Hand back offers for other waiting orders, as a rider would, so the picture shows one order.
+  for (const o of (await api(`/api/riders/${ravi.user.id}/offers`, { token: ravi.token })).offers)
+    if (o.order_id !== orderId) await api(`/api/riders/${ravi.user.id}/offers/${o.offer_id}/reject`, { token: ravi.token, method: "POST", body: {} }).catch(() => {});
   await sleep(2500);
   await shot(rider, "rider-offer.png");
   await offer.getByRole("button", { name: /^Accept/ }).click();
-  const ff = rider.getByRole("switch", { name: "Fast-forward simulated movement" });
-  if (await ff.count()) await ff.click();
-  await sleep(12_000);
+  await rider.getByRole("button", { name: "Picked up" }).waitFor();
+  await rider.evaluate(() => { for (const e of [document.scrollingElement, ...document.querySelectorAll("*")]) if (e && e.scrollTop > 0) e.scrollTop = 0; });
+  await sleep(4000);
   await shot(rider, "rider-route.png");
 
   // 4) Customer tracking (desktop + phone) and the kitchen board, while the rider moves.
@@ -109,7 +115,9 @@ try {
   await shot(kitchen, "kitchen.png");
 
   }
+  if (!ONLY_ORDER) {
   // 5) Live simulation for the ops screens.
+  for (const ctx of browser.contexts()) await ctx.close(); // idle map pages would slow the machine the simulation runs on
   // Reuse a simulation that is already running; otherwise start one and let it build up load.
   const run = await api("/api/sim/runs", { token: admin.token, body: { preset: "standard" } })
     .catch((e) => { const m = /"run_id":"([^"]+)"/.exec(String(e)); if (!m) throw e; return { id: m[1], reused: true }; });
@@ -125,6 +133,7 @@ try {
   await sleep(5000);
   await shot(ops, "system-health.png");
   console.log("simulation run", run.id, "keeps running; it cleans up after itself when it ends");
+  }
 } finally {
   // Finish the demo order for real (pickup, delivery) and take the demo rider offline.
   if (orderId) {

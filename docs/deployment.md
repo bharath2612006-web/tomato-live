@@ -25,7 +25,7 @@ Images: `infrastructure/docker/server.Dockerfile` (one image; the entry point pi
 
 | Need | Why |
 | --- | --- |
-| Long-running Node processes for the API **and** the worker | BullMQ consumers, the outbox relay (`LISTEN`) and the 1 s sweeper are persistent. **Serverless functions are not suitable.** |
+| Long-running Node processes for the API **and** the worker | BullMQ consumers, the outbox relay and the 1 s sweeper are persistent. **Serverless functions are not suitable.** |
 | PostgreSQL 15+ with **PostGIS** | KNN dispatch, geography types |
 | Redis 7 (`noeviction`, AOF on) | Queues and replay streams must not be evicted |
 | HTTP/1.1 keep-alive, idle timeout ≥ 60 s, no response buffering | SSE (`X-Accel-Buffering: no` is sent) |
@@ -49,12 +49,29 @@ on the same platform or on Vercel. It only needs `NEXT_PUBLIC_API_URL` at build 
 | `WEBHOOK_SECRET` | **`whsec_aiopen_r2_test`** for the evaluation deployment |
 | `ADMIN_PASSWORD` | a private value, set before the first migrate/seed |
 | `MOCK_PAYMENTS_ENABLED`, `ENABLE_DEMO_FEATURES` | `true` only on the evaluation/demo deployment |
+| `COOKIE_SECURE` | `true` (HTTPS) |
+| `COOKIE_SAMESITE` | `Lax` when web and API share a site; `None` when they are on different sites |
+| `OSRM_URL` | optional; without it distances are labelled estimates |
 | `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | optional; without them, support uses the deterministic grounded mode |
 | `METRICS_TOKEN` | protects `/metrics` |
 
 Release steps: run `node dist/migrate.js --seed` once (idempotent), then start the API and
 worker. Health checks: `/health/live` for liveness, `/health/ready` for readiness
 (database + Redis).
+
+## More than one instance
+
+The API and worker can run as several copies behind any balancer; no sticky sessions are needed.
+Set `DATABASE_POOL_MAX` so that all processes together stay below PostgreSQL's connection limit
+(each process also opens up to 4 connections for location writes). The balancer must not buffer
+SSE, and should retry another copy when one refuses the connection.
+`docker-compose.multi.yml` is a working local example.
+
+## Road routing (optional)
+
+`pnpm routing:setup` downloads the Bengaluru roads from OpenStreetMap and builds the OSRM graph;
+`pnpm routing:up` starts the service. For another city, set `ROUTING_BBOX`. The data is
+© OpenStreetMap contributors (ODbL), and the attribution on the maps must stay visible.
 
 ## Security implications of the evaluation configuration
 

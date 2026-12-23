@@ -44,7 +44,8 @@ flowchart LR
   P --> W
   H -->|tx: state change + outbox row| PG
   W -->|tx: payment + outbox row| PG
-  PG -->|LISTEN/NOTIFY + poll| RL
+  PG -->|500 ms poll| RL
+  RD -->|wake-up| RL
   RL -->|publish| RD
   RL -->|enqueue| RD
   RD --> DQ & EX
@@ -62,27 +63,51 @@ Every state change follows one pattern (`src/lib/outbox.ts` → `emit()`):
 
 1. The HTTP handler validates input (zod), authorizes the actor, and runs **one
    transaction** that changes business rows **and** inserts an `outbox` row.
-2. `pg_notify` wakes the relay in the worker. A 500 ms poll covers a missed notification.
-   The relay (`src/worker/relay.ts`) reads unpublished rows with
-   `FOR UPDATE SKIP LOCKED`, so several workers can run safely.
+2. After the commit, a Redis message wakes the relay in the worker. A 500 ms poll covers a
+   missed message. (PostgreSQL `NOTIFY` was removed: it takes a database-wide lock at commit,
+   so commits queued behind each other while holding their row locks.)
+   One worker relays at a time (`src/worker/relay.ts`), guarded by a transaction-scoped
+   advisory lock. If that worker dies, the lock goes with its connection and another worker
+   takes over. Events of one order go out in commit order; different orders go in parallel.
 3. For each event the relay:
    - publishes to Redis pub/sub (live SSE),
    - appends status events to a per-order Redis Stream (`Last-Event-ID` replay),
    - triggers reactions: `order.ready` enqueues a dispatch job, `offer.created` schedules
      an expiry job, and capacity release re-kicks waiting orders,
-   - and, for stage changes, publishes a freshly computed ETA.
+   - and, for stage changes, queues a fresh ETA. That runs beside the relay, newest state per
+     order, so slow ETA work never holds events back.
 4. The row is marked published only after all of that succeeds. Delivery is
-   **at-least-once**, and every consumer is idempotent (see `concurrency.md`).
+   **at-least-once**, and every consumer is idempotent (see `concurrency.md`). An event that
+   fails ten times is parked and stays visible in `outbox.attempts`.
 
 Because the outbox row commits atomically with the state change, a crash can only delay
 an event, never lose it. That is why dispatch can never be "forgotten" for a READY order.
 The 1 s sweeper also re-enqueues any READY order whose `next_dispatch_at` is due.
 
+## Running several instances
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.multi.yml --profile app up -d
+```
+
+starts two APIs and two workers behind a small balancer (`infrastructure/multi/balancer.mjs`,
+for local tests; use your platform's balancer in production). Nothing needs sticky sessions:
+state is in PostgreSQL, and rate limits, live events, replay streams and heartbeats are in
+Redis. Sweeper, zone and retention loops run in every worker and are safe to repeat.
+
+## Road routes
+
+`lib/routing.ts` asks a self-hosted OSRM for road distances and route shapes (400 ms limit).
+Three failures in a row stop calls for 10 s. Without an answer, the distance is straight
+line × `ROAD_FACTOR` (1.5). Every response carries `basis`: `road_route` or
+`estimated_road_distance`. The routing service is never called inside a database transaction,
+and dispatch does not use it.
+
 ## Modules (`apps/server/src/modules`)
 
 | Module | Key files | Notes |
 | --- | --- | --- |
-| auth | `auth.ts`, `routes.ts` | JWT (HS256, `jose`), argon2id, role guards, `actorOf()` |
+| auth | `auth.ts`, `sessions.ts`, `routes.ts` | JWT (HS256, `jose`), rotating refresh sessions, argon2id, role guards, `actorOf()` |
 | orders | `state-machine.ts`, `service.ts`, `serialize.ts` | `checkTransition()` is the single transition authority; idempotent `createOrder()` |
 | payments | `signature.ts`, `service.ts` | `verifySignature()` (timing-safe, tolerance), `handleWebhook()` |
 | riders | `service.ts` | `ingestLocation()` upsert, `acceptOffer()`, `rejectOffer()`, availability |
@@ -107,7 +132,7 @@ sequenceDiagram
   API->>PG: tx: claim event id + mark PAID + outbox
   Note over API: Restaurant → status ACCEPTED, then READY
   API->>PG: tx: READY + outbox(order.ready)
-  PG-->>Wk: NOTIFY → relay → BullMQ dispatch job
+  API-->>Wk: Redis wake-up → relay reads outbox → BullMQ dispatch job
   Wk->>PG: tx: lock order, KNN candidates, reserve rider slot, insert offer (expires in 30 s)
   Wk-->>Rd: offer via SSE (and GET /api/riders/:id/offers)
   Rd->>API: POST /api/riders/:id/offers/:offerId/accept

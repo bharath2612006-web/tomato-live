@@ -77,7 +77,9 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
      guarded update (releasing the slot once), make the order due for redispatch, and
      return `409 OFFER_EXPIRED`;
    - order not READY or already has a rider → close the offer and return `409 ORDER_NOT_AVAILABLE`.
-6. `UPDATE dispatch_offers SET status='ACCEPTED'`, `INSERT rider_assignments`,
+6. `UPDATE dispatch_offers SET status='ACCEPTED' … WHERE status='PENDING' AND expires_at > t.now`,
+   where `t.now` is one clock reading that is also stored as `responded_at`. An accept landing
+   exactly on the deadline is therefore either in time or late, never both. No row means late (step 5). Then `INSERT rider_assignments`,
    `UPDATE orders SET rider_id, assigned_at`, `INSERT dispatch_events`, and outbox `order.assigned`.
 7. `COMMIT`. If any constraint fires (it shouldn't), the whole thing rolls back.
 
@@ -88,7 +90,7 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
 | Many workers dispatch the same READY order | The first takes the order lock and inserts the offer; the rest see a PENDING offer and skip. The partial unique index backstops it. | `races.test.ts` #2 & 9 |
 | N parallel accepts of one offer | One 200; the rest get the idempotent 200 for the same rider (no second assignment) or 409 | #3; simulator `duplicateAcceptProbe`: 600 duplicate accepts, 0 extra assignments |
 | Offers competing for limited rider capacity | Guarded `load < capacity` update; the losers move to the next candidate | #4, #12 (batch race) |
-| Accept vs expiry timer | Whichever gets the order lock first wins; the other sees the final state. A late accept is always 409. | #5, #8b; simulator `lateAcceptProbe`: 23/23 rejected |
+| Accept vs expiry timer | Whichever gets the order lock first wins; the other sees the final state. A late accept is always 409. | #5, #8b; simulator `lateAcceptProbe`: 25/25 rejected |
 | Concurrent status transitions | One winner, one history row | #14 |
 | Accept vs cancellation | Cancellation takes the order lock and closes the pending offer, so accept gets 409; or accept wins and the cancellation releases the assignment | #6 |
 | Delivery vs cancel (capacity release) | Guarded `UPDATE rider_assignments … WHERE status='ACTIVE' RETURNING`, so only one path decrements | #7 |

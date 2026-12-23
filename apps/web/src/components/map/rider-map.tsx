@@ -4,12 +4,15 @@ import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource } from "maplibre-gl";
 import { useEffect, useRef } from "react";
 import { mapColors } from "@/lib/css-color";
-import { Interpolator, MAP_FONT, MapCanvas, useMap, type P } from "./map-canvas";
+import { fitTo, Interpolator, MAP_FONT, MapCanvas, useMap, type P } from "./map-canvas";
 import { riderEl } from "./markers";
 import { addRouteLayers, ahead, empty, lngLat, removeLayers, removeRouteLayers, setLines, type Line, type Route } from "./route";
 
 type Stop = { kind: "PICKUP" | "DROPOFF"; lat: number; lng: number; order_id: string };
 type Props = { me: P | null; stops: Stop[]; path: Route | null; offer: { pickup: P; dropoff: P } | null; online?: boolean };
+
+// Room for the location label above and the zoom buttons on the right.
+const FRAME = { padding: { top: 64, bottom: 48, left: 40, right: 72 }, maxZoom: 16 };
 
 function Layer({ me, stops, path, offer, online = true }: Props) {
   const map = useMap()!;
@@ -17,6 +20,7 @@ function Layer({ me, stops, path, offer, online = true }: Props) {
   const marker = useRef<maplibregl.Marker | null>(null);
   const live = useRef({ path, offer, dirty: true });
   const centered = useRef(false);
+  const framed = useRef("");
 
   useEffect(() => {
     live.current = { path, offer, dirty: true };
@@ -69,13 +73,24 @@ function Layer({ me, stops, path, offer, online = true }: Props) {
     if (!centered.current) {
       centered.current = true;
       map.jumpTo({ center: lngLat(me), zoom: 14 });
+    }
+    // Show the rider together with what they are deciding on or heading to.
+    const goal = offer ? [offer.pickup, offer.dropoff] : stops.slice(0, 1);
+    const key = goal.map((g) => `${g.lat},${g.lng}`).join(";");
+    if (key !== framed.current) {
+      framed.current = key;
+      if (goal.length) fitTo(map, [me, ...goal], FRAME);
       return;
     }
-    // Keep the rider in view: re-centre when the marker drifts out of the middle of the map.
+    // Then keep the rider in view: re-frame when the marker drifts to the edge of the map.
     const pt = map.project(lngLat(me));
     const { width, height } = map.getCanvas().getBoundingClientRect();
-    if (pt.x < width * 0.2 || pt.x > width * 0.8 || pt.y < height * 0.2 || pt.y > height * 0.8) map.easeTo({ center: lngLat(me), duration: 800 });
-  }, [me?.lat, me?.lng, map]); // eslint-disable-line react-hooks/exhaustive-deps
+    const edge = goal.length ? 0.03 : 0.2;
+    if (pt.x < width * edge || pt.x > width * (1 - edge) || pt.y < height * edge || pt.y > height * (1 - edge)) {
+      if (goal.length) fitTo(map, [me, ...goal], FRAME);
+      else map.easeTo({ center: lngLat(me), duration: 800 });
+    }
+  }, [me?.lat, me?.lng, stops, offer, map]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Grey while offline, green once online.
   useEffect(() => {

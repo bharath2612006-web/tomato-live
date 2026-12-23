@@ -26,6 +26,9 @@ erDiagram
   customers ||--o{ idempotency_keys : "scoped by customer"
   orders ||--o| delay_classifications : "ops classification"
 
+  users ||--o{ auth_sessions : "signed-in devices"
+  auth_sessions ||--o{ refresh_tokens : "rotated, hashes only"
+
   users { uuid id PK; text role; citext email UK; text password_hash; text tag }
   riders { uuid id PK; int capacity; int load; text status }
   rider_locations { uuid rider_id PK; geography location; timestamptz recorded_at; timestamptz last_seen }
@@ -65,6 +68,9 @@ The retention job runs in the worker every 10 minutes (`src/worker/main.ts`).
 | `payments.order_id UNIQUE`, `payments.provider_event_id UNIQUE`, `payment_events.id PK` | Each order is paid once; each provider event is processed once |
 | `idempotency_keys PK (customer_id, operation, key)` | Idempotency scoped per customer and operation |
 | `offers_expiry_after_create`, `offers_responded_when_final`, `assignments_released_when_final` | State and timestamps stay coherent |
+
+`auth_sessions` and `refresh_tokens` (migration 003) hold login sessions; `rider_routes.geometry`
+and `basis` (migration 002) hold the planned road path and how it was measured.
 
 ## Indexes and the queries they serve
 

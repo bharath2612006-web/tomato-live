@@ -17,14 +17,14 @@ Production Docker images on an M1 MacBook Air (`pnpm simulate:eval`):
 
 | | |
 | --- | --- |
-| Orders created / paid / assigned | 300 / 300 / 300 |
+| Orders created / paid / assigned / delivered | 300 / 300 / 300 / 300 |
 | **Double assignments** | **0** |
 | **Capacity violations** | **0** (max held by one rider: 2 of 2) |
-| Accepts after the 30 s deadline | 23/23 rejected |
+| Accepts after the 30 s deadline | 25/25 rejected |
 | Duplicate parallel accepts | 600 sent, 0 extra assignments |
-| HTTP requests / errors / 429s | 32,478 / 0 / 0 |
-| API latency p50 / p95 / p99 | 6.6 / 25 / 73 ms |
-| READY → first offer, when a rider has free capacity | p50 0.02 s, p99 0.08 s, max 0.19 s |
+| HTTP requests / errors / 429s | 25,785 / 0 / 0 |
+| API latency p50 / p95 / p99 | 6.5 / 45 / 99 ms |
+| READY → first offer p50 / p95 / p99 | under 0.05 / 0.1 / 0.2 s |
 | Server invariant checks (10 SQL queries) | all zero |
 
 ## Screenshots
@@ -74,8 +74,10 @@ flowchart LR
   P --> W
   H -->|state + outbox, one tx| PG
   W -->|payment + outbox, one tx| PG
-  PG -->|LISTEN + poll| RL --> RD
+  PG -->|poll| RL --> RD
+  RD -->|wake-up| RL
   RD --> DQ & EX
+  OS[(OSRM, optional<br/>road routes)] -.-> Worker
   DQ -->|row locks + guarded reservation| PG
   SW --> PG
   RD --> S --> C & K & R & O
@@ -93,7 +95,8 @@ transaction, and the worker takes it from there. More in [`docs/architecture.md`
 | Async | Redis 7 + BullMQ | Delayed jobs (offer expiry), retries with backoff, failed-job visibility |
 | Realtime | Server-Sent Events + Redis pub/sub + Streams | One-way tracking, works through proxies, `Last-Event-ID` replay |
 | AI | OpenAI-compatible tool calling, plus a deterministic fallback | Grounded answers only, from ownership-checked tools |
-| Web | Next.js 16, React 19, Tailwind 4, Watermelon UI / shadcn (Base UI), MapLibre, TanStack Query, Recharts | Real-time ops UI |
+| Web | Next.js 16, React 19, Tailwind 4, [Astryx](https://www.npmjs.com/package/@astryxdesign/core) design system with a custom tomato theme, MapLibre, TanStack Query, Recharts | Real-time ops UI |
+| Routing | Self-hosted OSRM on an OpenStreetMap extract (optional) | Real road distances and route shapes; a labelled estimate when it is off |
 | Tests | Vitest (unit, integration, concurrency on real PG/Redis), Playwright e2e, simulator | |
 
 ## How the hard parts work
@@ -112,8 +115,8 @@ once (guarded `RETURNING`). `CHECK (load BETWEEN 0 AND capacity)` is the backsto
 accept gets `409 OFFER_EXPIRED` even if the expiry job never ran, and the offer moves to the
 next nearest rider.
 
-**Location writes.** One upsert per ping into a single-row-per-rider table with a GiST
-index. Out-of-order fixes refresh liveness without moving the rider. "Offline after 60 s"
+**Location writes.** Pings that arrive together are written as one multi-row upsert into a
+single-row-per-rider table with a GiST index, on their own small connection pool. Out-of-order fixes refresh liveness without moving the rider. "Offline after 60 s"
 is a predicate in the query, not a cleanup job. At 100k riders, the KNN query takes about
 10–17 ms ([details](docs/performance-results.md#nearest-rider-query-at-100000-riders)).
 The path to larger scale is in [`docs/scalability.md`](docs/scalability.md).
@@ -124,9 +127,17 @@ a replay gets 409 with no effect, and an amount mismatch doesn't burn the event 
 
 **Tracking and ETA.** Events: `snapshot`, `order_status`, `rider_assigned`, `rider_location`,
 `eta_updated`, `order_delivered`, `heartbeat`. The ETA is stage-aware (prep, finding a rider,
-to the restaurant, to the customer, batched stops), smoothed, and returns **no number** when
+to the restaurant, to the customer, batched stops), smoothed, based on the road route when
+OSRM is running (`basis: road_route`) or a labelled estimate (`estimated_road_distance`), and returns **no number** when
 it would be a guess (before kitchen acceptance, or when the rider has been silent for more
 than 60 s).
+
+**Sign-in.** 15-minute access tokens, renewed silently with a rotating refresh token in an
+HttpOnly cookie. A replayed refresh token ends the whole session.
+
+**Several instances.** The API and worker run as many copies as you like. One worker relays
+events at a time, and another takes over when it dies. Tested on one machine with two of
+each, including killing one of each mid-run ([results](docs/performance-results.md#several-instances-on-one-machine)).
 
 **AI support.** The model only sees results from 10 read-only tools, each of which enforces
 ownership with the server-side identity. Answers are validated against the tool facts.
@@ -147,6 +158,13 @@ Prerequisites: Node 22+, pnpm (the version pinned in `packageManager`, via `core
 pnpm install
 pnpm setup            # PostgreSQL+PostGIS and Redis in Docker, migrations, demo data
 pnpm dev              # API http://localhost:4100 · web http://localhost:3200
+```
+
+Road routes (optional; downloads an OpenStreetMap road extract and the OSRM image, then builds a
+routing graph). Without this step the app works and labels distances as estimates:
+
+```bash
+pnpm routing:setup && pnpm routing:up
 ```
 
 Or run everything in containers (production images):
@@ -205,8 +223,10 @@ Every endpoint, payload, error code and assumption, plus a copy-paste lifecycle 
 pnpm test:unit            # state machine, signatures, ETA, batching, surge, delay classification, grounding
 pnpm test:integration     # real PostgreSQL + Redis through HTTP: auth, lifecycle, payments, SSE, support, rate limits
 pnpm test:concurrency     # 14 race scenarios (idempotency x100, duplicate dispatch, accept vs expiry/cancel, ...)
-pnpm test:e2e             # Playwright: customer -> kitchen -> rider -> delivered, in a real browser
+pnpm test:e2e             # Playwright, 7 tests: full order journey, sessions across tabs, operations screens
 pnpm simulate:eval        # 100 riders / 300 orders / 120 s with correctness checks
+scripts/load-tests/multi-instance.sh checks     # 2 API + 2 workers: 15 cross-instance checks (also: eval, failover, down)
+scripts/load-tests/overload.sh                  # CPU-starved containers, 15x the ping rate
 node scripts/blackbox-probe.mjs   # contract tolerance probe written only from the brief
 ```
 
@@ -230,14 +250,23 @@ against PostGIS and Redis service containers, then the production and Docker bui
 
 ## Known limitations
 
-- ETAs use haversine × 1.35 at a configured speed, not a routing engine. Routes on the map
-  are labelled as estimated.
+- Road routes need the optional OSRM service. When it is off or slow (400 ms limit), distances
+  fall back to straight line × 1.5, and the app labels them as estimates. The measured
+  median ratio on the Bengaluru extract is 1.54.
+- Travel time assumes an average of 22 km/h. There is no live traffic data. The nearest rider is
+  chosen by straight-line distance, so dispatch never waits for the routing service.
+- Several instances were tested on one laptop only, not on separate machines. There, a second
+  instance adds failover but not speed, because all copies share the same CPU.
+- Under heavy overload the API answers some reads with `503` and `Retry-After` so that writes
+  get through. In the overload test, just under half of the offer polls were turned away this way.
 - The real LLM path has been tested only against a mock OpenAI-compatible server. Without
   `LLM_API_KEY`, support runs in a clearly labelled deterministic mode.
-- There are no refresh tokens; sessions expire after 12 h.
-- Load tests ran on one laptop. No multi-instance deployment has been measured.
-- When the host is CPU-starved (load average above 30 on the 8 GB test laptop), Postgres pool
-  acquisition times out (10 s): some location pings return 500 and the outbox relay lags (seen:
-  377 events, 31 s) before it catches up. Invariants stayed at zero throughout.
+- The CI workflow has never run, because the repository has not been published.
 - With `ENABLE_EVAL_ENDPOINTS=true` and the public webhook secret, anyone who can reach the
   API can create test actors and pay orders. Use isolated data ([`docs/security.md`](docs/security.md)).
+
+## Data and licences
+
+Map tiles: OpenFreeMap, © OpenMapTiles. Map and road data © OpenStreetMap contributors, available
+under the [Open Database License](https://opendatacommons.org/licenses/odbl/). The road extract is
+downloaded by `pnpm routing:setup` and is not stored in this repository.

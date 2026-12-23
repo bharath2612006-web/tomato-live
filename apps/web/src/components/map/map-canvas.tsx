@@ -98,7 +98,7 @@ export class Interpolator {
   }
 }
 
-export function fitTo(map: MlMap, points: Array<{ lat: number; lng: number } | null | undefined>, opts: { padding?: number; maxZoom?: number } = {}) {
+export function fitTo(map: MlMap, points: Array<{ lat: number; lng: number } | null | undefined>, opts: { padding?: number | maplibregl.PaddingOptions; maxZoom?: number } = {}) {
   const pts = points.filter((p): p is { lat: number; lng: number } => !!p && Number.isFinite(p.lat) && Number.isFinite(p.lng));
   if (!pts.length) return;
   if (pts.length === 1) {

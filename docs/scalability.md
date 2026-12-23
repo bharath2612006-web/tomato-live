@@ -3,7 +3,7 @@
 The brief's city does 50,000 orders per day, about 0.6 per second on average and maybe
 3–5 per second at the dinner peak. The evaluator's burst is 300 orders in 120 s
 (2.5 per second) with 100 riders pinging every 5 s (20 writes per second). Measured
-locally on a laptop, the whole stack handled that with API p95 at 23 ms (see
+locally on a laptop, the whole stack handled that without errors (current latencies are in
 `performance-results.md`). The numbers below show where it stops scaling and what comes next.
 
 ## Location writes
@@ -11,7 +11,7 @@ locally on a laptop, the whole stack handled that with API p95 at 23 ms (see
 | Active riders | Pings/s at 5 s | What happens |
 | --- | --- | --- |
 | 100 | 20 | Trivial. One upsert per ping into a 1-row-per-rider table. |
-| 10,000 | 2,000 | Fine on one PostgreSQL primary with a few API instances. Each ping is a single-row HOT-friendly update (`rider_locations` keeps no history), with a GiST index update and a PK lookup. Fan-out to SSE happens after the response. |
+| 10,000 | 2,000 | Fine on one PostgreSQL primary with a few API instances. Pings that arrive together are group-committed as one multi-row upsert on a separate 4-connection pool. Each one is a small update (`rider_locations` keeps no history), with a GiST index update and a PK lookup. Fan-out to SSE happens after the response. |
 | 100,000 | 20,000 | Write amplification on the GiST index becomes the bottleneck. Next step: **Redis GEO as the write buffer** (`GEOADD` per ping, ~100k ops/s on one shard) with a 1 s batch flush into PostgreSQL (`INSERT … SELECT FROM unnest(…) ON CONFLICT`), plus partitioning riders by city/H3 region across shards. Dispatch would read candidates from Redis `GEOSEARCH` and then re-check eligibility in the PostgreSQL transaction, which stays the source of truth for capacity. |
 
 Why not Redis GEO from day one: it would create a second source of truth for "where is the
@@ -35,6 +35,11 @@ Stateless apart from SSE connections. Any instance can serve any request:
   and multiplexes channels in memory (`tracking/hub.ts`).
 - Reconnects land on any instance; `Last-Event-ID` replays from the per-order Redis Stream.
 - Rate limits are in Redis, so they hold across instances.
+- Refresh sessions are in PostgreSQL, so a session started on one instance renews on another.
+
+Tested with two APIs and two workers on one laptop (`scripts/load-tests/multi-instance.sh`):
+15 cross-instance checks, the evaluator scenario, and a failover run that killed one of each.
+Results are in `performance-results.md`. Separate machines have not been tested.
 
 Rough capacity per Node instance: a few thousand idle SSE connections (15 s heartbeats) and
 hundreds of requests per second. Scale horizontally behind a load balancer with long idle
@@ -44,7 +49,9 @@ timeouts for SSE.
 
 - Dispatch consumers scale with `DISPATCH_CONCURRENCY` per process and with replicas.
   Correctness comes from row locks (per order), so replicas never conflict globally.
-- The outbox relay uses `FOR UPDATE SKIP LOCKED`, so several relays drain in parallel.
+- One worker relays the outbox at a time (advisory lock), in order per order and in parallel
+  across orders. Another takes over if it dies. One relay is the ceiling: to go further,
+  partition the outbox by city or by a hash of the order id, with one lock per partition.
 - The sweeper and zone computation are idempotent and cheap. Running them in every replica
   is safe, but a production deployment would elect one (e.g. a Redis lock with TTL; only an
   optimization, not a correctness requirement).
@@ -53,8 +60,8 @@ timeouts for SSE.
 
 - The hot tables are tiny (pending offers, waiting orders) and covered by partial indexes.
 - Pooling: 30 connections per process by default. At 10+ instances, put PgBouncer in
-  transaction mode in front. Note that `LISTEN` (outbox relay) needs a session-mode
-  connection, and the 500 ms polling fallback covers its absence.
+  transaction mode in front. The app uses no `LISTEN`, and its advisory lock is
+  transaction-scoped, so both work in that mode.
 - Growth: `dispatch_events` (7 days), `outbox` (24 h), `idempotency_keys` (24 h) and
   `payment_rejections` (7 days) are pruned. Orders and payments are permanent and can be
   partitioned by month at large scale.
@@ -69,5 +76,4 @@ About 6 orders/s average and 30/s at peak, with roughly 10k–20k active riders:
 3. Keep location writes in PostgreSQL up to about 5k pings/s, then switch to Redis GEO
    buffering (above).
 4. Move ops dashboards to pre-aggregated counters instead of on-demand `count(*)`.
-5. Add a self-hosted OSRM routing service for road-accurate ETAs. Today's ETAs use a
-   road-factor approximation (haversine × 1.35), and the UI labels routes as estimated.
+5. Run OSRM replicas behind the API and workers. One local instance serves today's ETAs.

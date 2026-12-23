@@ -220,7 +220,7 @@ export default function RiderApp() {
             <Switch label={online ? "Go offline" : "Go online"} isLabelHidden value={online} onChange={(v) => void toggleOnline(v)} isDisabled={!restored} isLoading={busy === "online"} />
           </HStack>
           <HStack gap={6}>
-            <Metric label="Orders carried" value={orders.length} hint={held ? `${held} slot held for an offer` : `of ${p?.capacity ?? "–"} at a time`} />
+            <Metric label="Orders carried" value={orders.length} hint={held ? `${held} slot${held === 1 ? "" : "s"} held for ${held === 1 ? "an offer" : "offers"}` : `of ${p?.capacity ?? "–"} at a time`} />
             <Metric label="Delivered today" value={p?.stats.delivered_today} />
           </HStack>
         </VStack>
