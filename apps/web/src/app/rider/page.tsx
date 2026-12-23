@@ -11,7 +11,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Leaf } from "@/components/common/leaf";
 import { AnimatedNumber } from "@/components/common/metric";
 import { LiveStatus, StatusBadge } from "@/components/common/status";
@@ -79,8 +79,12 @@ export default function RiderApp() {
 
   // Next planned stops, first one first.
   const orders: any[] = p?.active_orders ?? [];
-  const planned = ((p?.route?.stops ?? []) as Stop[]).filter((s) => orders.some((o) => o.id === s.order_id));
-  const stops: Stop[] = planned.length ? planned : orders.map((o) => (o.status === "PICKED_UP" ? { kind: "DROPOFF", ...o.dropoff, order_id: o.id } : { kind: "PICKUP", ...o.pickup, order_id: o.id }));
+  // Kept between clock ticks: a new list makes the map upload its pins and frame itself again.
+  const stops = useMemo<Stop[]>(() => {
+    const active: any[] = p?.active_orders ?? [];
+    const planned = ((p?.route?.stops ?? []) as Stop[]).filter((s) => active.some((o) => o.id === s.order_id));
+    return planned.length ? planned : active.map((o) => (o.status === "PICKED_UP" ? { kind: "DROPOFF", ...o.dropoff, order_id: o.id } : { kind: "PICKUP", ...o.pickup, order_id: o.id }));
+  }, [p?.active_orders, p?.route]);
   const target = stops[0] ?? null;
 
   // The road path to the next stop, refreshed now and then in case the rider leaves it.

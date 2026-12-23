@@ -91,6 +91,7 @@ function Layer({ me, stops, path, offer, online = true }: Props) {
       return;
     }
     // Then keep the rider in view: re-frame when the marker drifts to the edge of the map.
+    if (map.isMoving()) return;
     const pt = map.project(lngLat(me));
     const { width, height } = map.getCanvas().getBoundingClientRect();
     const edge = goal.length ? 0.03 : 0.2;

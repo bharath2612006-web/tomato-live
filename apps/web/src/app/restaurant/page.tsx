@@ -27,7 +27,7 @@ import { useEventStream } from "@/lib/sse";
 
 type Order = any;
 const NEW_ORDER_LIMIT_MIN = 5;
-const minutesSince = (from: string | null, now: number) => (from ? (now - new Date(from).getTime()) / 60000 : 0);
+const minutesSince = (from: string | null, now: number) => (from ? Math.max(0, now - new Date(from).getTime()) / 60000 : 0); // the page clock can trail the server by a second
 const mmss = (m: number) => `${Math.floor(m)}:${String(Math.floor((m % 1) * 60)).padStart(2, "0")}`;
 
 type Station = { id: string; title: string; hint: string; has: (o: Order) => boolean; /** Status an order gets when its ticket is dropped here. */ takes?: { from: string; to: string } };
