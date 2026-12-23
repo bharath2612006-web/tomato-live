@@ -1,4 +1,6 @@
-# Architecture
+# Architecture details
+
+The short version, with the data model and trade-offs, is in [`ARCHITECTURE.md`](../ARCHITECTURE.md).
 
 Tomato Live is a **modular monolith**: one TypeScript codebase (`apps/server`) with three
 independently runnable processes that share the same domain modules, plus a Next.js

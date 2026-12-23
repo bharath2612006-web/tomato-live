@@ -29,16 +29,81 @@ erDiagram
   users ||--o{ auth_sessions : "signed-in devices"
   auth_sessions ||--o{ refresh_tokens : "rotated, hashes only"
 
-  users { uuid id PK; text role; citext email UK; text password_hash; text tag }
-  riders { uuid id PK; int capacity; int load; text status }
-  rider_locations { uuid rider_id PK; geography location; timestamptz recorded_at; timestamptz last_seen }
-  orders { uuid id PK; text status; text payment_status; int subtotal; int delivery_fee; int total; geography pickup_location; geography dropoff_location; uuid rider_id; text zone; timestamptz next_dispatch_at }
-  dispatch_offers { uuid id PK; uuid order_id; uuid rider_id; text status; int distance_m; timestamptz expires_at; jsonb decision }
-  rider_assignments { uuid id PK; uuid order_id; uuid rider_id; uuid offer_id UK; text status }
-  payments { uuid id PK; uuid order_id UK; text provider_event_id UK; int amount }
-  payment_events { text id PK; text type; uuid order_id; int amount; text outcome }
-  idempotency_keys { uuid customer_id PK; text operation PK; text key PK; text request_hash; jsonb response_body; timestamptz expires_at }
-  outbox { bigint id PK; jsonb payload; timestamptz published_at; int attempts }
+  users {
+    uuid id PK
+    text role
+    citext email UK
+    text password_hash
+    text tag
+  }
+  riders {
+    uuid id PK
+    int capacity
+    int load
+    text status
+  }
+  rider_locations {
+    uuid rider_id PK
+    geography location
+    timestamptz recorded_at
+    timestamptz last_seen
+  }
+  orders {
+    uuid id PK
+    text status
+    text payment_status
+    int subtotal
+    int delivery_fee
+    int total
+    geography pickup_location
+    geography dropoff_location
+    uuid rider_id
+    text zone
+    timestamptz next_dispatch_at
+  }
+  dispatch_offers {
+    uuid id PK
+    uuid order_id
+    uuid rider_id
+    text status
+    int distance_m
+    timestamptz expires_at
+    jsonb decision
+  }
+  rider_assignments {
+    uuid id PK
+    uuid order_id
+    uuid rider_id
+    uuid offer_id UK
+    text status
+  }
+  payments {
+    uuid id PK
+    uuid order_id UK
+    text provider_event_id UK
+    int amount
+  }
+  payment_events {
+    text id PK
+    text type
+    uuid order_id
+    int amount
+    text outcome
+  }
+  idempotency_keys {
+    uuid customer_id PK
+    text operation PK
+    text key PK
+    text request_hash
+    jsonb response_body
+    timestamptz expires_at
+  }
+  outbox {
+    bigint id PK
+    jsonb payload
+    timestamptz published_at
+    int attempts
+  }
 ```
 
 ## Separation of hot and cold data

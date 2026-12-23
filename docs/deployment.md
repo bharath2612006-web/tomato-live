@@ -5,6 +5,7 @@
 ## Local (verified)
 
 ```bash
+cp .env.example .env
 pnpm install
 pnpm setup          # starts PostgreSQL+PostGIS and Redis in Docker, migrates, seeds demo data
 pnpm dev            # API :4100, worker, sim runner, web :3200

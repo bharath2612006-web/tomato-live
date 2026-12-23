@@ -30,6 +30,27 @@ Production Docker images on an M1 MacBook Air (`pnpm simulate:eval`):
 Simulated riders move at 150 m/s so that every delivery fits into the run. That also frees capacity
 faster than real riders would. Raw output: [`reports/sim-eval-final.txt`](reports/sim-eval-final.txt).
 
+## Feature status
+
+Checked on 2026-12-23: 115 of 115 server tests and 8 of 8 browser tests pass.
+
+| Requirement | Status | Checked by |
+| --- | --- | --- |
+| M1 Sign-in, roles, validation, one error format | ✅ Working | `security.test.ts`, `sessions.test.ts` |
+| M2 Order states, idempotent creation | ✅ Working | `state-machine.test.ts`, `lifecycle.test.ts`, 100 parallel creates in `races.test.ts` |
+| M3 Rider locations, offline after 60 s | ✅ Working | `lifecycle.test.ts`, `overload.test.ts` |
+| M4 Dispatch, 30 s offers, no double assignment | ✅ Working | `races.test.ts`, `pnpm simulate:eval` |
+| M5 Live tracking and ETA | ✅ Working | `tracking.test.ts`, `routing.test.ts`, `order-lifecycle.spec.ts` |
+| M6 Signed payment webhook | ✅ Working | `signature.test.ts`, `security.test.ts`, `races.test.ts` |
+| M7 AI support and delay reasons | 🟡 Working with rule-based answers. The model path is tested only against a mock server, not a real model. | `support.test.ts`, `delays.test.ts` |
+| G1 Tests for dispatch races | ✅ Working | `races.test.ts` (14 tests) |
+| G2 Simulator: 200 orders, 100 moving riders | ✅ Working | `pnpm simulate` |
+| Bonus: two orders on one route | ✅ Working | `planning.test.ts`, `races.test.ts` |
+| Bonus: surge-aware search radius | ✅ Working | `planning.test.ts` |
+| Bonus: rate limiting | ✅ Working | `security.test.ts` |
+| Public deployment | ⬜ Not done yet | |
+| CI on GitHub | ⬜ Written, never run | `.github/workflows/ci.yml` |
+
 ## Screenshots
 
 Captured from the running app with real data, no mocks, by
@@ -95,7 +116,8 @@ classDef c fill:#fff,stroke:#d7322d
 
 **One codebase, three processes:** API, worker, and sim runner. The HTTP request never
 dispatches. Marking an order READY writes the status and an outbox event in one
-transaction, and the worker takes it from there. More in [`docs/architecture.md`](docs/architecture.md).
+transaction, and the worker takes it from there. The data model and the trade-offs are in
+[`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 | Layer | Choice | Why |
 | --- | --- | --- |
@@ -164,10 +186,13 @@ See [`docs/dispatch-algorithm.md`](docs/dispatch-algorithm.md).
 Prerequisites: Node 22+, pnpm (the version pinned in `packageManager`, via `corepack enable`), and Docker.
 
 ```bash
+cp .env.example .env   # local settings; turns on the evaluator endpoints and demo features
 pnpm install
 pnpm setup            # PostgreSQL+PostGIS and Redis in Docker, migrations, demo data
 pnpm dev              # API http://localhost:4100 · web http://localhost:3200
 ```
+
+Every setting is listed in [`.env.example`](.env.example).
 
 Road routes (optional; downloads an OpenStreetMap road extract and the OSRM image, then builds a
 routing graph). Without this step the app works and labels distances as estimates:
@@ -182,6 +207,8 @@ Or run everything in containers (production images):
 docker compose --profile app up --build
 ```
 
+This uses [`.env.docker`](.env.docker) instead of `.env`.
+
 | | |
 | --- | --- |
 | Web | http://localhost:3200 |
@@ -189,7 +216,8 @@ docker compose --profile app up --build
 | Swagger | http://localhost:4100/docs |
 | Health | http://localhost:4100/health · `/health/ready` · `/metrics` |
 
-**Demo accounts** (local only, password `Tomato@123`):
+**Test logins** (password `Tomato@123`). The seed step creates them, and the account menu in the web app
+switches between them. If `ADMIN_PASSWORD` is set before seeding, the admin account uses that password instead.
 
 | Role | Account | Page |
 | --- | --- | --- |
@@ -246,7 +274,8 @@ against PostGIS and Redis service containers, then the production and Docker bui
 
 | | |
 | --- | --- |
-| [architecture](docs/architecture.md) | Processes, event flow, sequence diagrams, delivery guarantees |
+| [**ARCHITECTURE**](ARCHITECTURE.md) | Start here: system diagram, data model, trade-offs |
+| [architecture details](docs/architecture.md) | Processes, event flow, sequence diagrams, delivery guarantees |
 | [concurrency](docs/concurrency.md) | Invariants, lock order, the acceptance transaction, every race |
 | [dispatch-algorithm](docs/dispatch-algorithm.md) | Nearest-rider selection, expiry, surge, batching |
 | [database-design](docs/database-design.md) | ER diagram, constraints, indexes, state machine |
@@ -256,6 +285,36 @@ against PostGIS and Redis service containers, then the production and Docker bui
 | [security](docs/security.md) | Auth, webhook, rate limits, eval-hook implications |
 | [deployment](docs/deployment.md) | Production requirements and environment |
 | [interview-preparation](docs/interview-preparation.md) | Walkthrough and Q&A |
+
+## AI usage log
+
+This project was built with [Claude Code](https://claude.com/claude-code). Claude wrote the code, tests and
+documentation, following the brief and the instructions in [`CLAUDE.md`](CLAUDE.md). Each commit names the
+model as co-author.
+
+| Date (IST) | Model | Work |
+| --- | --- | --- |
+| 21 Dec | Claude Opus 5.5 | Backend, worker, tests, simulator, first web app, backend audit, first interface review |
+| 22 Dec | Claude Opus 5.5 | Simulator and kitchen fixes, updated screenshots |
+| 23 Dec | Claude Opus 5.6 | Road routes, refresh sessions, overload handling, several instances, new interface, `ARCHITECTURE.md` and this log |
+
+**Other tools:** Watermelon UI (first interface, since replaced) and the Astryx plugin (current interface).
+
+**Human direction:** set the requirements and constraints, chose the design system, asked for the
+listed limitations to be fixed, rejected the first Astryx design as flat and generic, and approved
+downloads and publishing steps.
+
+**How the generated code was checked:** tests against real PostgreSQL and Redis, a probe written only from the
+brief (`scripts/blackbox-probe.mjs`), load runs with database checks, and browser tests. Mistakes these
+checks and reviews found, now fixed:
+
+- Clients could set their own order prices on any deployment. This now works only in evaluation mode.
+- A forged `X-Forwarded-For` header could get around the per-IP rate limits.
+- PostgreSQL `NOTIFY` made commits wait for each other under load, so a Redis message replaced it.
+- Simulated riders accepted real orders and then disappeared.
+- Dragging a kitchen ticket by its button also pressed the button.
+
+The full record is in [`TASKS.md`](TASKS.md).
 
 ## Known limitations
 

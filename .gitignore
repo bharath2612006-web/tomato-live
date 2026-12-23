@@ -16,3 +16,6 @@ apps/web/playwright-report
 
 # OpenStreetMap extract and OSRM graph (rebuild with pnpm routing:setup)
 infrastructure/osrm/data/
+
+# macOS Finder files
+.DS_Store
