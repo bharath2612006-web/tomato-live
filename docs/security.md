@@ -109,5 +109,6 @@ Therefore an evaluation deployment must:
 - Access tokens are stateless, so logout can't cancel one early (15 minutes at most).
 - The browser app keeps its current access token in `localStorage`, so a script injection could
   use it until it expires. The refresh token stays out of reach.
-- Demo accounts share one documented password and are meant for local use only.
+- Demo accounts share one documented password and are meant only for local and
+  evaluation deployments with isolated data.
 - There's no per-user audit log of admin reads, only of state changes.

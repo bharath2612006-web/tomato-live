@@ -43,7 +43,7 @@ on the same platform or on Vercel. It only needs `NEXT_PUBLIC_API_URL` at build 
 | `NODE_ENV` | `production` |
 | `HOST` / `PORT` | `0.0.0.0` / platform port |
 | `DATABASE_URL`, `REDIS_URL` | managed instances |
-| `JWT_SECRET` | `openssl rand -hex 32` (startup fails on the dev default) |
+| `JWT_SECRET` | `openssl rand -hex 32`. Startup fails on the dev default, but **not** on the one in `.env.docker`. That one is public in this repository, so anyone could sign admin tokens with it. Never reuse `.env.docker` on a server. |
 | `CORS_ORIGINS` | the frontend origin |
 | `TRUST_PROXY` | `1` behind the platform's load balancer |
 | `ENABLE_EVAL_ENDPOINTS` | **`true`** for the evaluation deployment |

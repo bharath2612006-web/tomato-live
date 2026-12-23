@@ -1,7 +1,7 @@
 # Demo guide
 
 Start: `cp .env.example .env && pnpm install && pnpm setup && pnpm dev`, or `docker compose --profile app up --build`.
-Open http://localhost:3200. Every demo account uses the password **`Tomato@123`** (local only).
+Open http://localhost:3200. Every demo account uses the password **`Tomato@123`** (local and evaluation deployments only).
 
 | Role | Account | Page |
 | --- | --- | --- |

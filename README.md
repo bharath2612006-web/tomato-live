@@ -302,7 +302,7 @@ model as co-author.
 
 **Human direction:** set the requirements and constraints, chose the design system, asked for the
 listed limitations to be fixed, rejected the first Astryx design as flat and generic, and approved
-downloads and publishing steps.
+the road-routing downloads.
 
 **How the generated code was checked:** tests against real PostgreSQL and Redis, a probe written only from the
 brief (`scripts/blackbox-probe.mjs`), load runs with database checks, and browser tests. Mistakes these
