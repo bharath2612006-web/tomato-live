@@ -8,7 +8,7 @@ second. No order ever goes to two riders, and no rider ever carries more than th
 capacity, because the **database refuses it**. Customers watch their rider move live with an
 ETA that won't invent numbers.
 
-> Local project, not yet deployed. Every number in this README was measured. See
+> Not deployed publicly yet. Every number in this README was measured. See
 > [`docs/performance-results.md`](docs/performance-results.md).
 
 ## Results (evaluator scenario: 100 riders, 300 orders in 120 s)
@@ -49,7 +49,7 @@ Checked on 2026-12-23: 115 of 115 server tests and 8 of 8 browser tests pass.
 | Bonus: surge-aware search radius | ✅ Working | `planning.test.ts` |
 | Bonus: rate limiting | ✅ Working | `security.test.ts` |
 | Public deployment | ⬜ Not done yet | |
-| CI on GitHub | ⬜ Written, never run | `.github/workflows/ci.yml` |
+| CI on GitHub | ✅ Passing since 2026-12-23 | [Workflow runs](https://github.com/bharath2612006-web/tomato-live/actions) |
 
 ## Screenshots
 
@@ -326,7 +326,6 @@ checks and reviews found, now fixed:
   get through. In the overload test, just under half of the offer polls were turned away this way.
 - The real LLM path has been tested only against a mock OpenAI-compatible server. Without
   `LLM_API_KEY`, support runs in a clearly labelled deterministic mode.
-- The CI workflow has never run, because the repository has not been published.
 - With `ENABLE_EVAL_ENDPOINTS=true` and the public webhook secret, anyone who can reach the
   API can create test actors and pay orders. Use isolated data ([`docs/security.md`](docs/security.md)).
 
