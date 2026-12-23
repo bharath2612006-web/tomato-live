@@ -289,7 +289,7 @@ against PostGIS and Redis service containers, then the production and Docker bui
 
 This project was built with [Claude Code](https://claude.com/claude-code). Claude wrote the code, tests and
 documentation, following the brief and written instructions. The instruction files are not part of this
-repository. Each commit names the model as co-author.
+repository.
 
 | Date (IST) | Model | Work |
 | --- | --- | --- |
