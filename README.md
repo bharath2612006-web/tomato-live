@@ -284,7 +284,6 @@ against PostGIS and Redis service containers, then the production and Docker bui
 | [scalability](docs/scalability.md) | 10k / 100k riders, 500k orders/day |
 | [security](docs/security.md) | Auth, webhook, rate limits, eval-hook implications |
 | [deployment](docs/deployment.md) | Production requirements and environment |
-| [interview-preparation](docs/interview-preparation.md) | Walkthrough and Q&A |
 
 ## AI usage log
 
