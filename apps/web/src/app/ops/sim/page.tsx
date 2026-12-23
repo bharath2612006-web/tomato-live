@@ -11,14 +11,17 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
-import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { useQuery } from "@tanstack/react-query";
+import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CartesianGrid, Legend, Line as Series, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Check } from "@/components/common/check";
+import { Leaf } from "@/components/common/leaf";
 import { Line } from "@/components/common/line";
-import { Metric } from "@/components/common/metric";
+import { AnimatedNumber } from "@/components/common/metric";
 import { LiveStatus } from "@/components/common/status";
+import { Stamp, Ticket, TicketPart } from "@/components/common/ticket";
 import { BENGALURU } from "@/components/map/map-canvas";
 import { OpsShell } from "@/components/shell/ops-shell";
 import { API_URL, api, type ApiError } from "@/lib/api";
@@ -45,11 +48,11 @@ const FIELDS: Field[] = [
   { key: "radiusM", label: "Area radius", min: 200, max: 15000, step: 100, unit: "m" },
   { key: "seed", label: "Random seed", min: 0, max: 1_000_000 },
 ];
-const SERIES = [
-  ["created", "Created", "var(--color-data-neutral)"],
-  ["assigned", "Assigned", "var(--color-data-categorical-blue)"],
-  ["delivered", "Delivered", "var(--color-data-categorical-green)"],
-  ["waiting", "Waiting for a free rider", "var(--color-data-categorical-orange)"],
+/** Bottom to top. Together the bands are every order created so far. */
+const BANDS = [
+  { key: "done", name: "Delivered", color: "var(--tl-chart-done)", of: (p: Point) => p.delivered },
+  { key: "riding", name: "With a rider", color: "var(--tl-chart-riding)", of: (p: Point) => Math.max(0, p.assigned - p.delivered) },
+  { key: "open", name: "No rider yet", color: "var(--tl-chart-waiting)", of: (p: Point) => Math.max(0, p.created - p.assigned) },
 ] as const;
 const tick = { fontSize: 12, fill: "var(--color-text-secondary)" };
 const percentiles = (x: any, unit: string) => `${x.p50 ?? "–"} / ${x.p95 ?? "–"} / ${x.p99 ?? "–"} ${unit}`;
@@ -89,9 +92,12 @@ export default function SimLab() {
     setCenter(d.center ?? BENGALURU);
   }, [presetId, presets.data, run?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Attach to an active run on load.
+  // Attach to the active run on load, or show the results of the last one.
   useEffect(() => {
-    if (!runId && runs.data?.active) setRunId(runs.data.active);
+    if (runId || !runs.data) return;
+    const last = runs.data.runs?.[0];
+    if (runs.data.active) setRunId(runs.data.active);
+    else if (last) { setRunId(last.id); setRun(last); }
   }, [runs.data, runId]);
 
   const streamStatus = useEventStream(runId ? `/api/sim/runs/${runId}/stream` : null, token, (m) => {
@@ -177,103 +183,140 @@ export default function SimLab() {
     />
   );
 
+  const label = (id: string) => presets.data?.presets.find((p) => p.id === id)?.label;
+  const chart = (series.length ? series : (m?.history ?? []) as Point[]).map((p) => ({ t: p.t, ...Object.fromEntries(BANDS.map((b) => [b.key, b.of(p)])) }));
+  const isClear = !!m?.invariants?.ok && checks.every(([, , ok]) => ok !== false);
+
   return (
     <OpsShell
       title="Simulation lab"
-      status={runId ? <LiveStatus status={streamStatus} /> : undefined}
+      status={runId && active ? <LiveStatus status={streamStatus} /> : undefined}
       actions={<Button size="sm" label="Watch on the map" href="/ops" />}
     >
-      <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[340px_minmax(0,1fr)]">
-        <VStack gap={6}>
-          <RadioList label="Scenario" value={presetId} onChange={setPresetId} isDisabled={active}>
-            {(presets.data?.presets ?? []).map((p) => <RadioListItem key={p.id} value={p.id} label={p.label} description={p.description} />)}
-          </RadioList>
-
-          <Collapsible trigger="Settings" defaultIsOpen={false}>
-            <VStack gap={4} paddingBlock={3}>
-              <Grid columns={2} gap={3}>
-                {FIELDS.map(field)}
-                {([0, 1] as const).map((i) => (
-                  <NumberInput key={i} size="sm" label={i === 0 ? "Shortest prep" : "Longest prep"} units="s" min={0} max={600} isDisabled={active} value={prep[i]} onChange={(v) => v != null && setPrep((cur) => (i === 0 ? [v, cur[1]] : [cur[0], v]))} />
-                ))}
-                {(["lat", "lng"] as const).map((k) => (
-                  <NumberInput key={k} size="sm" label={k === "lat" ? "Center latitude" : "Center longitude"} step={0.001} isDisabled={active} value={center[k]} onChange={(v) => v != null && setCenter((cur) => ({ ...cur, [k]: v }))} />
-                ))}
-              </Grid>
+      <div className="mx-auto grid max-w-[1400px] gap-8 lg:grid-cols-[340px_minmax(0,1fr)]">
+        <Ticket className="h-fit lg:sticky lg:top-0">
+          <TicketPart>
+            <RadioList label="Scenario" value={presetId} onChange={setPresetId} isDisabled={active}>
+              {(presets.data?.presets ?? []).map((p) => <RadioListItem key={p.id} value={p.id} label={p.label} description={p.id === presetId ? p.description : undefined} />)}
+            </RadioList>
+          </TicketPart>
+          <TicketPart torn>
+            <VStack gap={3}>
+              <dl className="grid grid-cols-3 gap-3">
+                <Figure value={values.orders} label="orders" />
+                <Figure value={values.riders} label="riders" />
+                <Figure value={values.durationSec} label="seconds" />
+              </dl>
+              <Text type="supporting" hasTabularNumbers>
+                {values.durationSec ? `${((values.orders ?? 0) / values.durationSec).toFixed(1)} orders a second. ` : ""}
+                Riders can carry {num(slots)} orders at once.{(values.orders ?? 0) > slots && " Other orders wait until a rider is free. That is expected."}
+              </Text>
+              <Collapsible trigger="Settings" defaultIsOpen={false}>
+                <Grid columns={2} gap={3} className="py-3">
+                  {FIELDS.map(field)}
+                  {([0, 1] as const).map((i) => (
+                    <NumberInput key={i} size="sm" label={i === 0 ? "Shortest prep" : "Longest prep"} units="s" min={0} max={600} isDisabled={active} value={prep[i]} onChange={(v) => v != null && setPrep((cur) => (i === 0 ? [v, cur[1]] : [cur[0], v]))} />
+                  ))}
+                  {(["lat", "lng"] as const).map((k) => (
+                    <NumberInput key={k} size="sm" label={k === "lat" ? "Center latitude" : "Center longitude"} step={0.001} isDisabled={active} value={center[k]} onChange={(v) => v != null && setCenter((cur) => ({ ...cur, [k]: v }))} />
+                  ))}
+                </Grid>
+              </Collapsible>
+              <HStack gap={2}>
+                {!active ? (
+                  <StackItem size="fill"><Button variant="primary" size="lg" width="100%" elevation="med" label="Start simulation" isLoading={busy === "start"} isDisabled={!preset} onClick={start} /></StackItem>
+                ) : (
+                  <>
+                    <StackItem size="fill">
+                      {status === "paused"
+                        ? <Button variant="primary" size="lg" width="100%" label="Resume" isDisabled={!!busy} onClick={() => control("resume")} />
+                        : <Button size="lg" width="100%" label="Pause" isDisabled={!!busy || status === "queued"} onClick={() => control("pause")} />}
+                    </StackItem>
+                    <Button variant="destructive" size="lg" label="Stop" isDisabled={!!busy} onClick={() => control("stop")} />
+                  </>
+                )}
+              </HStack>
+              <Button variant="ghost" size="sm" label="Delete simulation data" isDisabled={active} onClick={() => setResetOpen(true)} />
             </VStack>
-          </Collapsible>
+          </TicketPart>
+        </Ticket>
 
-          <Text color="secondary" hasTabularNumbers>
-            {values.durationSec ? `${((values.orders ?? 0) / values.durationSec).toFixed(1)} orders a second. ` : ""}
-            Riders can carry {num(slots)} orders at once.{(values.orders ?? 0) > slots && " Other orders wait until a rider is free. That is expected."}
-          </Text>
-
-          <HStack gap={2}>
-            {!active ? (
-              <StackItem size="fill"><Button variant="primary" size="lg" width="100%" label="Start simulation" isLoading={busy === "start"} isDisabled={!preset} onClick={start} /></StackItem>
-            ) : (
-              <>
-                <StackItem size="fill">
-                  {status === "paused"
-                    ? <Button variant="primary" size="lg" width="100%" label="Resume" isDisabled={!!busy} onClick={() => control("resume")} />
-                    : <Button size="lg" width="100%" label="Pause" isDisabled={!!busy || status === "queued"} onClick={() => control("pause")} />}
-                </StackItem>
-                <Button variant="destructive" size="lg" label="Stop" isDisabled={!!busy} onClick={() => control("stop")} />
-              </>
-            )}
-          </HStack>
-          <Button variant="ghost" label="Delete simulation data" isDisabled={active} onClick={() => setResetOpen(true)} />
-        </VStack>
-
-        <VStack gap={8} className="min-w-0">
-          <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
-            <HStack gap={3} vAlign="center" wrap="wrap">
-              <Heading level={2} type="display-3">{runId ? presets.data?.presets.find((p) => p.id === run?.preset)?.label ?? "Run" : "No run yet"}</Heading>
-              {runId && <Badge label={sentence(m?.phase && status === "running" ? m.phase : status)} variant={status === "running" ? "success" : status === "failed" ? "error" : status === "paused" ? "warning" : "neutral"} />}
-              {m && <Text color="secondary" hasTabularNumbers>{m.elapsed_s} s, {m.throughput_rps} requests a second</Text>}
-            </HStack>
-            {runId && !active && <Button size="sm" label="Download report" isLoading={busy === "download"} onClick={download} />}
-          </HStack>
-
+        <VStack gap={8} className={`min-w-0 ${active ? "max-lg:order-first" : ""}`}>
           {!m ? (
             <EmptyState title={runId ? "Waiting for the run to start" : "Start a scenario"} description={runId ? undefined : "It creates riders, restaurants and customers, then places, pays for and delivers orders through the public API."} />
           ) : (
             <>
-              <Grid columns={{ minWidth: 112, max: 4 }} gap={4}>
-                <Metric label="Created" value={m.orders_created} />
-                <Metric label="Paid" value={m.payments_verified} />
-                <Metric label="Food ready" value={m.orders_ready} />
-                <Metric label="Assigned" value={m.orders_assigned} />
-                <Metric label="Picked up" value={m.orders_picked_up} />
-                <Metric label="Delivered" value={m.orders_delivered} />
-                <Metric label="Waiting" value={m.waiting_for_capacity} />
-                <Metric label="Shared trips" value={m.batched_assignments} />
-              </Grid>
-
-              <div className="h-64" role="img" aria-label="Orders created, assigned, delivered and waiting over time">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={series.length ? series : m.history ?? []} margin={{ left: 0, right: 16, top: 4 }}>
-                    <CartesianGrid stroke="var(--color-border)" vertical={false} />
-                    <XAxis dataKey="t" unit=" s" tick={tick} axisLine={false} tickLine={false} minTickGap={40} />
-                    <YAxis tick={tick} axisLine={false} tickLine={false} width={40} allowDecimals={false} />
-                    <Tooltip labelFormatter={(t) => `${t} s`} contentStyle={{ background: "var(--color-background-popover)", border: "var(--border-width) solid var(--color-border)", borderRadius: "var(--radius-element)", color: "var(--color-text-primary)" }} />
-                    <Legend iconType="plainline" formatter={(v) => <Text type="supporting">{v}</Text>} />
-                    {SERIES.map(([key, name, color]) => <Series key={key} type="monotone" dataKey={key} name={name} stroke={color} dot={false} strokeWidth={2} isAnimationActive={false} />)}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div className="grid gap-10 xl:grid-cols-2">
-                <VStack gap={3} as="section" aria-label="Correctness">
-                  <Heading level={2}>Correctness</Heading>
-                  <List edge="outset" hasDividers density="compact">
-                    {checks.map(([label, value, ok]) => (
-                      <ListItem key={label} startContent={<StatusDot variant={ok === null ? "neutral" : ok ? "success" : "error"} label={ok === null ? "Not tested" : ok ? "Passed" : "Failed"} />} label={label} endContent={<Text hasTabularNumbers>{value}</Text>} />
+              <Leaf className="overflow-hidden rounded-lg shadow-med">
+                <div className="grid gap-x-10 gap-y-6 p-6 xl:grid-cols-[auto_minmax(0,1fr)]">
+                  <VStack gap={3}>
+                    <HStack gap={3} vAlign="center" wrap="wrap">
+                      <Heading level={2}>{label(run?.preset) ?? "Run"}</Heading>
+                      <Badge label={sentence(m.phase && status === "running" ? m.phase : status)} variant={status === "running" || status === "completed" ? "success" : status === "failed" ? "error" : status === "paused" ? "warning" : "neutral"} />
+                    </HStack>
+                    <p className="flex items-end gap-3">
+                      <span className="figure text-8xl"><AnimatedNumber value={m.orders_delivered} /></span>
+                      <span className="pb-1.5 text-lg font-semibold leading-tight">of {num(m.orders_created)}<br />delivered</span>
+                    </p>
+                    <Text type="supporting" hasTabularNumbers>{m.elapsed_s} s, {m.throughput_rps} requests a second</Text>
+                    {!active && <HStack><Button size="sm" label="Download report" isLoading={busy === "download"} onClick={download} /></HStack>}
+                  </VStack>
+                  <dl className="grid content-center gap-2.5">
+                    {([
+                      ["Created", m.orders_created], ["Paid", m.payments_verified], ["Food ready", m.orders_ready], ["Assigned", m.orders_assigned], ["Picked up", m.orders_picked_up], ["Delivered", m.orders_delivered],
+                    ] as const).map(([name, n]) => (
+                      <div key={name} className="grid grid-cols-[84px_minmax(0,1fr)_48px] items-center gap-3">
+                        <dt className="text-sm">{name}</dt>
+                        <div aria-hidden className="h-3.5 bg-white/10"><motion.div className="h-full origin-left rounded-r-sm bg-(--tl-available)" initial={false} animate={{ scaleX: m.orders_created ? n / m.orders_created : 0 }} transition={{ type: "spring", stiffness: 120, damping: 24 }} /></div>
+                        <dd className="figure text-right text-xl"><AnimatedNumber value={n} /></dd>
+                      </div>
                     ))}
-                  </List>
-                  {!m.invariants && <Text type="supporting">The database checks run when the simulation ends.</Text>}
+                  </dl>
+                </div>
+                <dl className="flex flex-wrap gap-x-6 gap-y-1 bg-black/20 px-6 py-2.5 text-sm tabular-nums">
+                  <div><dt className="inline">Waiting for a free rider </dt><dd className="inline font-bold">{num(m.waiting_for_capacity)}</dd></div>
+                  <div><dt className="inline">Shared trips </dt><dd className="inline font-bold">{num(m.batched_assignments)}</dd></div>
+                  <div><dt className="inline">Rider slots in use </dt><dd className="inline font-bold">{m.rider_utilization_pct}%</dd></div>
+                </dl>
+              </Leaf>
+
+              {chart.length > 1 && (
+                <VStack gap={3} as="section" aria-label="Orders over time">
+                  <HStack hAlign="between" vAlign="center" gap={4} wrap="wrap">
+                    <Heading level={2}>Orders over time</Heading>
+                    <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                      {BANDS.map((b) => <li key={b.key} className="flex items-center gap-2"><i aria-hidden className="size-3 rounded-sm" style={{ background: b.color }} />{b.name}</li>)}
+                    </ul>
+                  </HStack>
+                  <div className="h-64" role="img" aria-label={`Orders over time. At the end: ${BANDS.map((b) => `${b.name} ${(chart.at(-1) as any)[b.key]}`).join(", ")}.`}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={chart} margin={{ left: 0, right: 8, top: 8 }}>
+                        <CartesianGrid stroke="var(--color-border)" vertical={false} />
+                        <XAxis dataKey="t" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(t) => `${Math.round(t)} s`} tick={tick} axisLine={false} tickLine={false} minTickGap={40} />
+                        <YAxis tick={tick} axisLine={false} tickLine={false} width={40} allowDecimals={false} />
+                        <Tooltip content={<BandTip />} cursor={{ stroke: "var(--color-text-secondary)" }} />
+                        {BANDS.map((b) => <Area key={b.key} type="linear" dataKey={b.key} name={b.name} stackId="orders" stroke="var(--color-background-body)" strokeWidth={2} fill={b.color} fillOpacity={1} isAnimationActive={false} activeDot={false} />)}
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
                 </VStack>
-                <VStack gap={3} as="section" aria-label="Speed">
+              )}
+
+              <div className="grid items-start gap-8 xl:grid-cols-2">
+                <Ticket role="region" aria-label="Correctness">
+                  <TicketPart>
+                    <HStack hAlign="between" vAlign="center" gap={3} className="min-h-10">
+                      <Heading level={2}>Correctness</Heading>
+                      {m.invariants && <Stamp label={isClear ? "All clear" : "Failed"} ink={isClear ? "success" : "accent"} />}
+                    </HStack>
+                  </TicketPart>
+                  <TicketPart torn>
+                    <VStack gap={3}>
+                      {checks.map(([name, value, ok]) => <Check key={name} label={name} value={value} ok={ok} />)}
+                      {!m.invariants && <Text type="supporting">The database checks run when the simulation ends.</Text>}
+                    </VStack>
+                  </TicketPart>
+                </Ticket>
+                <VStack gap={3} as="section" aria-label="Speed" className="px-1">
                   <Heading level={2}>Speed</Heading>
                   <Text type="supporting">Median / 95th / 99th percentile</Text>
                   <Line label="Ready to first offer" value={percentiles(m.ready_to_offer_s, "s")} />
@@ -284,7 +327,6 @@ export default function SimLab() {
                   <Line label="Location pings, failed" value={`${num(m.location_pings)}, ${m.location_ping_errors}`} />
                   <Line label="Requests, failed" value={`${num(m.http_requests)}, ${m.failed_requests}`} />
                   <Line label="Rate limited" value={num(m.rate_limited)} />
-                  <Line label="Rider slots in use" value={`${m.rider_utilization_pct}%`} />
                   <Line label="Repeated order requests matched" value={num(m.idempotent_replays_ok)} />
                 </VStack>
               </div>
@@ -305,7 +347,7 @@ export default function SimLab() {
                     key={r.id}
                     isSelected={runId === r.id}
                     onClick={() => { setRunId(r.id); setRun(r); setSeries([]); }}
-                    label={presets.data?.presets.find((p) => p.id === r.preset)?.label ?? r.preset}
+                    label={label(r.preset) ?? r.preset}
                     description={`${sentence(r.status)}, ${ago(r.created_at)}`}
                     endContent={r.metrics && <Text hasTabularNumbers>{r.metrics.orders_delivered} of {r.metrics.orders_created} delivered</Text>}
                   />
@@ -327,5 +369,26 @@ export default function SimLab() {
         onAction={reset}
       />
     </OpsShell>
+  );
+}
+
+function Figure({ value, label }: { value: number | undefined; label: string }) {
+  return (
+    <div className="flex flex-col">
+      <dd className="figure order-1 text-3xl"><AnimatedNumber value={value} /></dd>
+      <dt className="order-2 text-sm">{label}</dt>
+    </div>
+  );
+}
+
+function BandTip({ active, payload, label }: { active?: boolean; payload?: Array<{ name: string; value: number }>; label?: number }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-md bg-popover px-3 py-2 text-sm tabular-nums shadow-med">
+      <p className="font-semibold">{label} s</p>
+      {[...BANDS].reverse().map((b) => (
+        <p key={b.key} className="flex items-center gap-2"><i aria-hidden className="size-2.5 rounded-sm" style={{ background: b.color }} /><b>{payload.find((x) => x.name === b.name)?.value}</b> {b.name}</p>
+      ))}
+    </div>
   );
 }

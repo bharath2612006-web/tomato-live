@@ -38,6 +38,10 @@ export const tomatoTheme = defineTheme({
     "--tl-turmeric": ["#f2b01e", "#f5bd3d"],
     "--tl-available": ["#35b36b", "#3fc47a"],
     "--tl-route": ["#1f6b4d", "#7fd6ab"],
+    // Orders over time. Checked for color blindness next to each other, on both surfaces.
+    "--tl-chart-done": ["#1f8f5f", "#2fa06d"],
+    "--tl-chart-riding": ["#d42c1c", "#e2402f"],
+    "--tl-chart-waiting": ["#e0a100", "#c98a12"],
     "--tl-steel": ["#c3cdc7", "#2c4438"],
   },
   // Red stays red on the leaf-green frame.

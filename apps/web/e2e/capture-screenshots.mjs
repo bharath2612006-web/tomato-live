@@ -113,6 +113,16 @@ try {
   await kitchen.getByText(`#${orderId.slice(0, 8)}`).first().waitFor({ timeout: 20_000 });
   await sleep(2000);
   await shot(kitchen, "kitchen.png");
+  await cust.goto(WEB + "/");
+  await sleep(2000);
+  await shot(cust, "home.png");
+  await cust.goto(WEB + "/customer");
+  await cust.getByRole("heading", { name: rest.name }).first().waitFor();
+  await shot(cust, "customer-home.png");
+  await cust.goto(`${WEB}/customer/r/${rest.id}`);
+  await cust.getByRole("button", { name: "Add" }).first().click();
+  await cust.getByRole("button", { name: "Add" }).first().click();
+  await shot(cust, "customer-menu.png");
 
   }
   if (!ONLY_ORDER) {

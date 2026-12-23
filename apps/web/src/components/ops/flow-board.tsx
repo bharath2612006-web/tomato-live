@@ -3,7 +3,6 @@
 import { motion } from "motion/react";
 import { Leaf } from "@/components/common/leaf";
 import { AnimatedNumber } from "@/components/common/metric";
-import { duration } from "@/lib/format";
 import type { MapData, MapOrder } from "./types";
 
 export type Stage = "new" | "cooking" | "waiting" | "coming" | "out";
@@ -59,19 +58,19 @@ export function FlowBoard({ data, overview: o, focus, onFocus, pingRate }: {
       </div>
       <dl className="flex flex-wrap items-center gap-x-6 gap-y-1 bg-black/20 px-2.5 py-2 text-sm sm:px-4">
         <Riders riders={o?.riders} />
-        <Reading label="to assign" value={o?.dispatch.avg_assignment_s} digits={1} unit=" s" hint={o && `95% in ${duration(o.dispatch.p95_assignment_s)}`} />
+        <Reading label="to assign 95% of orders" value={o?.dispatch.p95_assignment_s} digits={1} unit=" s" />
         <Reading label="on time" value={o?.rates.on_time_pct} unit="%" hint={o && `within ${o.rates.sla_minutes} min`} />
-        <Reading label="payments OK" value={o?.rates.payment_success_pct} unit="%" />
-        <Reading label="offers expired" value={o?.dispatch.expired_1h} hint="this hour" />
-        <Reading label="locations a second" value={pingRate} digits={1} />
+        <Reading label="payments OK" value={o?.rates.payment_success_pct} unit="%" isMinor />
+        <Reading isMinor label="offers expired" value={o?.dispatch.expired_1h} hint="this hour" />
+        <Reading isMinor label="locations a second" value={pingRate} digits={1} />
       </dl>
     </Leaf>
   );
 }
 
-function Reading({ value, digits, unit, label, hint }: { value: number | null | undefined; digits?: number; unit?: string; label: string; hint?: string }) {
+function Reading({ value, digits, unit, label, hint, isMinor = false }: { value: number | null | undefined; digits?: number; unit?: string; label: string; hint?: string; isMinor?: boolean }) {
   return (
-    <div className="flex items-baseline gap-1.5">
+    <div className={`items-baseline gap-1.5 ${isMinor ? "hidden sm:flex" : "flex"}`}>
       <dd className="figure order-1 text-xl"><AnimatedNumber value={value} digits={digits} suffix={unit} /></dd>
       <dt className="order-2">{label}{hint && <span className="opacity-70">, {hint}</span>}</dt>
     </div>
@@ -84,7 +83,7 @@ function Riders({ riders: r }: { riders: { available: number; busy: number; offl
   return (
     <div className="flex items-baseline gap-1.5">
       <dd className="figure order-1 text-xl">{r ? <AnimatedNumber value={online} /> : "–"}</dd>
-      <dt className="order-2">riders online</dt>
+      <dt className="order-2">rider{online === 1 ? "" : "s"} online</dt>
       {r && (
         <dd className="order-3 flex items-center gap-2">
           <span className="flex items-center gap-1"><i aria-hidden className="size-2.5 rounded-full bg-(--tl-available)" />{r.available} free</span>

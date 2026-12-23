@@ -199,6 +199,7 @@ function MapTools({ data, layers, setLayers, statuses, setStatuses, onPick }: {
           size="sm"
           placeholder="Order, rider or restaurant"
           startIcon={Search}
+          isDisabled={!data}
           searchSource={source}
           value={null}
           renderItem={(i) => <HStack gap={2} hAlign="between"><Text maxLines={1}>{i.label}</Text><Text type="supporting">{sentence(i.auxiliaryData!.kind)}</Text></HStack>}

@@ -286,6 +286,9 @@ export const tomatoTheme = {
     "--tl-turmeric": "light-dark(#f2b01e, #f5bd3d)",
     "--tl-available": "light-dark(#35b36b, #3fc47a)",
     "--tl-route": "light-dark(#1f6b4d, #7fd6ab)",
+    "--tl-chart-done": "light-dark(#1f8f5f, #2fa06d)",
+    "--tl-chart-riding": "light-dark(#d42c1c, #e2402f)",
+    "--tl-chart-waiting": "light-dark(#e0a100, #c98a12)",
     "--tl-steel": "light-dark(#c3cdc7, #2c4438)"
   },
   __localTokenOwners: {
@@ -295,6 +298,9 @@ export const tomatoTheme = {
     "--tl-turmeric": "tomato",
     "--tl-available": "tomato",
     "--tl-route": "tomato",
+    "--tl-chart-done": "tomato",
+    "--tl-chart-riding": "tomato",
+    "--tl-chart-waiting": "tomato",
     "--tl-steel": "tomato"
   },
   __localTokenLineage: ["neutral","tomato"],

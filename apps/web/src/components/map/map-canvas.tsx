@@ -51,6 +51,8 @@ function MapInner({ mode, center = BENGALURU, zoom = 12, className = "", tilted 
       pitchWithRotate: tilted,
       fadeDuration: 0,
     });
+    // The dark base style names a pattern that its icon sheet lacks; leave that fill plain.
+    m.setMissingStyleImageResolver((id) => { if (!m.hasImage(id)) m.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }); });
     if (!tilted) m.touchZoomRotate.disableRotation();
     m.addControl(new maplibregl.AttributionControl({ compact: true }), controls);
     m.addControl(new maplibregl.NavigationControl({ showCompass: tilted, visualizePitch: tilted }), controls);
@@ -124,5 +126,8 @@ export function fitTo(map: MlMap, points: Array<{ lat: number; lng: number } | n
   }
   const b = new maplibregl.LngLatBounds();
   for (const p of pts) b.extend([p.lng, p.lat]);
-  map.fitBounds(b, { padding: opts.padding ?? 60, maxZoom: opts.maxZoom ?? 16, pitch: map.getPitch(), bearing: map.getBearing(), duration });
+  const pitch = map.getPitch();
+  const camera = map.cameraForBounds(b, { padding: opts.padding ?? 60, maxZoom: opts.maxZoom ?? 16, pitch, bearing: map.getBearing() });
+  // On a tilted map the near edge spreads outwards, past what the bounds allow for: step back a little.
+  if (camera) map.easeTo({ ...camera, zoom: (camera.zoom ?? map.getZoom()) - (pitch > 0 ? 0.35 : 0), pitch, duration });
 }

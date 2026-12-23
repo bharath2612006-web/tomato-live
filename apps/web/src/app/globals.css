@@ -40,9 +40,18 @@
   from { transform: translateY(-28px); opacity: 0; }
 }
 
+/* The shell draws its own menu button on phones; it sits on the leaf-green bar too. */
+.astryx-app-shell-header { --color-icon-primary: var(--color-on-dark); --color-text-primary: var(--color-on-dark); }
+
+/* Condensed headings stand close together when they wrap. Not in the theme: its separate touch-screen scale sets its own spacing. */
+.astryx-heading { line-height: 1.14; }
+
+/* Restaurant names would cover each other on a phone; the photos stay. */
+@media (max-width: 639px) { .map-name { display: none; } }
+
 /* The kitchen ticket: paper with grain, torn along a row of holes at the bottom. */
 @layer components {
-  .ticket { filter: drop-shadow(0 1px 0 light-dark(#10231b1f, #00000066)) drop-shadow(0 12px 14px light-dark(#10231b26, #00000080)); }
+  .ticket { position: relative; filter: drop-shadow(0 1px 0 light-dark(#10231b1f, #00000066)) drop-shadow(0 12px 14px light-dark(#10231b26, #00000080)); }
   .ticket-paper {
     background: linear-gradient(color-mix(in oklab, var(--color-background-card) 45%, transparent) 0 0), url("/textures/grain.webp"), var(--color-background-card);
     padding-block-end: 9px;
@@ -52,6 +61,12 @@
   .lift { transition: translate var(--duration-fast) var(--ease-standard), scale var(--duration-fast) var(--ease-standard); }
   @media (hover: hover) { .lift:hover { translate: 0 -4px; } }
   .lift:active { translate: 0 0; scale: 0.985; }
+  /* The steel rail tickets hang from. */
+  .rail {
+    height: 14px; border-radius: 3px;
+    background: linear-gradient(light-dark(#eef2ef, #4a6558), light-dark(#a9b6ae, #22382d) 55%, light-dark(#c9d3cd, #304a3d));
+    box-shadow: 0 1px 0 light-dark(#7f8f86, #0a1812), 0 5px 7px -3px light-dark(#10231b59, #000000b3);
+  }
   .ticket-tear { border-block-start: 2px dashed var(--color-border-emphasized); }
   .leaf { background: url("/textures/grain.webp"), var(--tl-leaf); color: var(--color-on-dark); }
   .stamp {

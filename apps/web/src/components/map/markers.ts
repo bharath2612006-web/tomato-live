@@ -53,7 +53,7 @@ export const homeEl = (label = "Delivery address") =>
 export function photoEl(name: string, photo: string) {
   return element(name, `<div class="map-drop" style="display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 8px 7px rgb(0 0 0/.3))">
     <span style="width:64px;height:64px;border-radius:999px;border:3px solid var(--color-on-dark);background:var(--tl-leaf) center/cover url('${photo}')"></span>
-    <span style="margin-top:-10px;max-width:150px;padding:3px 9px 1px;border-radius:5px;background:var(--tl-leaf);color:var(--color-on-dark);font-size:13px;font-weight:700;font-stretch:84%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escape(name)}</span>
+    <span class="map-name" style="margin-top:-10px;max-width:190px;padding:3px 9px 1px;border-radius:5px;background:var(--tl-leaf);color:var(--color-on-dark);font-size:13px;font-family:var(--font-family-body);font-weight:700;font-stretch:84%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escape(name)}</span>
     <span style="width:0;height:0;border:6px solid transparent;border-top-color:var(--tl-leaf);border-bottom:0"></span>
   </div>`);
 }

@@ -37,17 +37,23 @@ Captured from the running app with real data, no mocks, by
 orders and pays through the signed mock webhook, the kitchen accepts it and marks it ready,
 the dispatch worker offers it to the nearest rider, and a live simulation fills the ops views.
 
-| Operations command center | Simulation lab |
+| Start page | Customer: restaurants |
 | --- | --- |
-| ![Command center: live map of riders, restaurants, batched routes and H3 demand zones, KPIs and event feed](docs/screenshots/ops-command-center.png) | ![Simulation lab: live counters, assignment chart, correctness checks and latency percentiles](docs/screenshots/simulation-lab.png) |
-| **Customer live tracking** | **System health** |
-| ![Customer tracking: live rider on the map, ETA, status timeline and order summary](docs/screenshots/customer-tracking.png) | ![System health: components, BullMQ queues, worker heartbeat, webhook rejections and SQL invariants](docs/screenshots/system-health.png) |
-| **Kitchen board** | |
-| ![Kitchen kanban: new, preparing, waiting for rider, rider on the way, picked up](docs/screenshots/kitchen.png) | |
+| ![Start page: tilted map of Bengaluru with the demo restaurants, and a ticket that opens the four apps](docs/screenshots/home.png) | ![Customer home with food photos](docs/screenshots/customer-home.png) |
+| **Customer: menu and order ticket** | **Customer: live tracking** |
+| ![Menu with dish photos and the order printed as a kitchen ticket](docs/screenshots/customer-menu.png) | ![Customer tracking: live rider on the map, ETA, stages and order ticket](docs/screenshots/customer-tracking.png) |
+| **Operations command center** | **Simulation lab** |
+| ![Command center: orders by stage, live map of riders, routes and H3 demand zones, event feed](docs/screenshots/ops-command-center.png) | ![Simulation lab: scenario ticket, progress, orders over time, correctness checks](docs/screenshots/simulation-lab.png) |
+| **Kitchen: tickets on the rail** | **System health** |
+| ![Kitchen: new, preparing, need a rider, rider coming](docs/screenshots/kitchen.png) | ![System health: services, SQL correctness checks, traffic and rejected webhooks](docs/screenshots/system-health.png) |
 
 | Rider: incoming offer (30 s, server deadline) | Rider: route and stops | Customer tracking (mobile) |
 | --- | --- | --- |
 | ![Rider offer with countdown](docs/screenshots/rider-offer.png) | ![Rider route with pickup and drop sequence](docs/screenshots/rider-route.png) | ![Mobile tracking](docs/screenshots/customer-tracking-mobile.png) |
+
+The look is described in [`apps/web/DESIGN.md`](apps/web/DESIGN.md). Food photos come from Wikimedia Commons under
+CC0, CC BY and CC BY-SA; authors, licences and sources are in
+[`apps/web/public/food/CREDITS.md`](apps/web/public/food/CREDITS.md). The typeface is Anek Latin (SIL OFL 1.1).
 
 ## Architecture
 
@@ -98,7 +104,7 @@ transaction, and the worker takes it from there. More in [`docs/architecture.md`
 | Async | Redis 7 + BullMQ | Delayed jobs (offer expiry), retries with backoff, failed-job visibility |
 | Realtime | Server-Sent Events + Redis pub/sub + Streams | One-way tracking, works through proxies, `Last-Event-ID` replay |
 | AI | OpenAI-compatible tool calling, plus a deterministic fallback | Grounded answers only, from ownership-checked tools |
-| Web | Next.js 16, React 19, Tailwind 4, [Astryx](https://www.npmjs.com/package/@astryxdesign/core) design system with a custom tomato theme, MapLibre, TanStack Query, Recharts | Real-time ops UI |
+| Web | Next.js 16, React 19, Tailwind 4, [Astryx](https://www.npmjs.com/package/@astryxdesign/core) design system with a custom tomato theme, Motion, MapLibre, TanStack Query, Recharts | Real-time ops UI |
 | Routing | Self-hosted OSRM on an OpenStreetMap extract (optional) | Real road distances and route shapes; a labelled estimate when it is off |
 | Tests | Vitest (unit, integration, concurrency on real PG/Redis), Playwright e2e, simulator | |
 

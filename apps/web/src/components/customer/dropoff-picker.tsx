@@ -12,7 +12,7 @@ function Pins({ restaurant, value, onChange }: { restaurant: P; value: P; onChan
   cb.current = onChange;
 
   useEffect(() => {
-    const r = new maplibregl.Marker({ element: restaurantEl("Restaurant") }).setLngLat([restaurant.lng, restaurant.lat]).addTo(map);
+    const r = new maplibregl.Marker({ element: restaurantEl("Restaurant"), anchor: "bottom" }).setLngLat([restaurant.lng, restaurant.lat]).addTo(map);
     const h = new maplibregl.Marker({ element: homeEl(), anchor: "bottom", draggable: true }).setLngLat([value.lng, value.lat]).addTo(map);
     h.on("dragend", () => {
       const ll = h.getLngLat();

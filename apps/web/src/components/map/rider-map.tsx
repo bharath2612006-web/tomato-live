@@ -5,14 +5,14 @@ import type { GeoJSONSource } from "maplibre-gl";
 import { useEffect, useRef } from "react";
 import { mapColors } from "@/lib/css-color";
 import { fitTo, Interpolator, MAP_FONT, MapCanvas, useMap, type P } from "./map-canvas";
-import { riderEl } from "./markers";
-import { addRouteLayers, ahead, empty, lngLat, removeLayers, removeRouteLayers, setLines, type Line, type Route } from "./route";
+import { riderEl, turn } from "./markers";
+import { addRouteLayers, ahead, aim, empty, lngLat, removeLayers, removeRouteLayers, setLines, type Line, type Route } from "./route";
 
 type Stop = { kind: "PICKUP" | "DROPOFF"; lat: number; lng: number; order_id: string };
 type Props = { me: P | null; stops: Stop[]; path: Route | null; offer: { pickup: P; dropoff: P } | null; online?: boolean };
 
 // Room for the location label above and the zoom buttons on the right.
-const FRAME = { padding: { top: 64, bottom: 48, left: 40, right: 72 }, maxZoom: 16 };
+const FRAME = { padding: { top: 60, bottom: 50, left: 50, right: 80 }, maxZoom: 15 }; // room for the zoom buttons on the right
 
 function Layer({ me, stops, path, offer, online = true }: Props) {
   const map = useMap()!;
@@ -31,9 +31,9 @@ function Layer({ me, stops, path, offer, online = true }: Props) {
     addRouteLayers(map, "ride", c);
     map.addSource("stops", { type: "geojson", data: empty() });
     map.addLayer({ id: "stops-dot", type: "circle", source: "stops", paint: {
-      "circle-radius": 11, "circle-color": ["match", ["get", "kind"], "PICKUP", c.ink, "OFFER", c.info, c.accent], "circle-stroke-color": c.surface, "circle-stroke-width": 2,
+      "circle-radius": 15, "circle-color": ["match", ["get", "kind"], "PICKUP", c.ink, "OFFER", c.warning, c.accent], "circle-stroke-color": c.surface, "circle-stroke-width": 3,
     } });
-    map.addLayer({ id: "stops-label", type: "symbol", source: "stops", layout: { "text-field": ["get", "n"], "text-font": MAP_FONT, "text-size": 11, "text-allow-overlap": true }, paint: { "text-color": c.surface } });
+    map.addLayer({ id: "stops-label", type: "symbol", source: "stops", layout: { "text-field": ["get", "n"], "text-font": MAP_FONT, "text-size": 14, "text-allow-overlap": true }, paint: { "text-color": ["match", ["get", "kind"], "OFFER", "#10231b", c.surface] } });
     let raf = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
@@ -44,12 +44,20 @@ function Layer({ me, stops, path, offer, online = true }: Props) {
       live.current.dirty = false;
       const { path, offer } = live.current;
       const lines: Line[] = [];
-      if (path) lines.push({ coordinates: ahead(path.coordinates, at), estimated: path.basis !== "road_route" });
-      if (offer) lines.push({ coordinates: [at, lngLat(offer.pickup), lngLat(offer.dropoff)], estimated: true, color: c.info });
+      if (path) {
+        const coordinates = ahead(path.coordinates, at);
+        const to = aim(map, coordinates);
+        if (to != null && marker.current) turn(marker.current.getElement(), to);
+        lines.push({ coordinates, estimated: path.basis !== "road_route" });
+      }
+      if (offer) lines.push({ coordinates: [at, lngLat(offer.pickup), lngLat(offer.dropoff)], estimated: true, color: c.warning });
       setLines(map, "ride", lines);
     };
     raf = requestAnimationFrame(tick);
+    const redraw = () => { live.current.dirty = true; };
+    map.on("rotate", redraw);
     return () => {
+      map.off("rotate", redraw);
       cancelAnimationFrame(raf);
       marker.current?.remove();
       marker.current = null;
@@ -105,7 +113,7 @@ function Layer({ me, stops, path, offer, online = true }: Props) {
 
 export function RiderMap({ className, ...props }: Props & { className?: string }) {
   return (
-    <MapCanvas className={className} zoom={14} center={props.me ?? undefined}>
+    <MapCanvas className={className} zoom={14} tilted center={props.me ?? undefined}>
       <Layer {...props} />
     </MapCanvas>
   );

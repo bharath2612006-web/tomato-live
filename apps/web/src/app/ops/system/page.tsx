@@ -9,11 +9,13 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Table, pixel, proportional } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
-import { Token } from "@astryxdesign/core/Token";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { Check } from "@/components/common/check";
+import { Leaf } from "@/components/common/leaf";
 import { Line } from "@/components/common/line";
 import { ErrorState } from "@/components/common/status";
+import { Stamp, Ticket, TicketPart } from "@/components/common/ticket";
 import { OpsShell } from "@/components/shell/ops-shell";
 import { API_URL, api } from "@/lib/api";
 import { ago, num, sentence } from "@/lib/format";
@@ -52,47 +54,74 @@ export default function SystemPage() {
     ...(s?.worker?.instances ?? []).map((i: any) => ({ id: i.id, type: "Worker", status: i.status, age_s: i.age_s, work: `${num(i.dispatched)} offers sent` })),
   ];
 
+  const broken = (inv.data?.results ?? []).filter((r: any) => r.violations > 0).length;
+
   return (
     <OpsShell title="System health" actions={<Button size="sm" label="API docs" href={`${API_URL}/docs`} target="_blank" />}>
       <VStack gap={10} maxWidth={1200} className="mx-auto">
         {(sys.error || health.error) && <ErrorState error={sys.error ?? health.error} onRetry={() => { void sys.refetch(); void health.refetch(); }} />}
 
-        <div className="grid gap-10 lg:grid-cols-2">
-          <Block title="Services">
-            {!h ? <Skeleton height={200} /> : (
-              <List edge="outset" hasDividers density="compact">
-                {Object.entries(h.components as Record<string, any>).map(([k, v]) => (
-                  <ListItem
-                    key={k}
-                    startContent={<StatusDot variant={v.status === "up" ? "success" : v.status === "off" ? "neutral" : v.status === "stale" ? "warning" : "error"} label={v.status} />}
-                    label={COMPONENTS[k] ?? sentence(k)}
-                    endContent={<Text type="supporting" hasTabularNumbers>{k === "routing" && v.status !== "up" ? "Using straight-line estimates" : v.latency_ms != null ? `${v.latency_ms} ms` : v.age_s != null ? `seen ${v.age_s} s ago` : sentence(v.status)}</Text>}
-                  />
-                ))}
-              </List>
-            )}
-            {h && (
-              <HStack gap={2} wrap="wrap">
-                {Object.entries(h.features as Record<string, boolean>).map(([k, on]) => <Token key={k} size="sm" label={`${FEATURES[k] ?? sentence(k)} ${on ? "on" : "off"}`} color={on ? "green" : "gray"} />)}
-              </HStack>
-            )}
-          </Block>
+        {!h ? <Skeleton height={150} /> : (
+          <Leaf className="overflow-hidden rounded-lg shadow-med">
+            <section aria-label="Services">
+              <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
+                {Object.entries(h.components as Record<string, any>).map(([k, v]) => {
+                  const [value, unit] = k === "routing" && v.status !== "up" ? ["Off", "using straight lines"] : v.latency_ms != null ? [v.latency_ms, "ms to answer"] : v.age_s != null ? [v.age_s, "s since last seen"] : [sentence(v.status), ""];
+                  const bad = v.status !== "up" && v.status !== "off";
+                  return (
+                    <li key={k} className={`flex flex-col gap-1 px-5 py-4 ${bad ? "bg-accent" : ""}`}>
+                      <HStack gap={2} vAlign="center"><StatusDot variant={v.status === "up" ? "success" : v.status === "off" ? "neutral" : v.status === "stale" ? "warning" : "error"} label={v.status} /><Text weight="semibold">{COMPONENTS[k] ?? sentence(k)}</Text></HStack>
+                      <span className="figure text-4xl">{value}</span>
+                      <span className="text-xs opacity-75">{bad ? sentence(v.status) : unit}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <ul className="flex flex-wrap gap-x-6 gap-y-1 bg-black/20 px-5 py-2.5 text-sm">
+                {Object.entries(h.features as Record<string, boolean>).map(([k, on]) => <li key={k}>{FEATURES[k] ?? sentence(k)} <b className={on ? "" : "opacity-60"}>{on ? "on" : "off"}</b></li>)}
+              </ul>
+            </section>
+          </Leaf>
+        )}
 
-          <Block title="Correctness checks" action={<Button size="sm" variant="ghost" label="Run again" isLoading={inv.isFetching} onClick={() => void inv.refetch()} />}>
-            <Text color="secondary">Each check counts broken rules in the database. Every count must be zero.</Text>
-            {!inv.data ? <Skeleton height={200} /> : (
+        <div className="grid items-start gap-10 lg:grid-cols-2">
+          <Ticket role="region" aria-label="Correctness checks">
+            <TicketPart>
+              <HStack hAlign="between" vAlign="center" gap={3} className="min-h-10">
+                <Heading level={2}>Correctness checks</Heading>
+                {inv.data && <Stamp label={broken ? `${broken} broken` : "All clear"} ink={broken ? "accent" : "success"} />}
+              </HStack>
+              <Text color="secondary">Each check counts broken rules in the database. Every count must be zero.</Text>
+            </TicketPart>
+            <TicketPart torn>
+              {!inv.data ? <Skeleton height={260} /> : <VStack gap={3}>{inv.data.results.map((r: any) => <Check key={r.name} label={CHECKS[r.name] ?? sentence(r.name)} value={`${r.violations}`} ok={r.violations === 0} />)}</VStack>}
+            </TicketPart>
+            <TicketPart torn><Button width="100%" label="Run again" isLoading={inv.isFetching} onClick={() => void inv.refetch()} /></TicketPart>
+          </Ticket>
+
+          <VStack gap={10}>
+          <Block title="Traffic">
+            {!s ? <Skeleton height={160} /> : (
+              <VStack gap={2}>
+                <Line label="HTTP requests" value={num(s.api_process.requests)} />
+                <Line label="Average response time" value={s.api_process.avg_latency_ms == null ? "–" : `${s.api_process.avg_latency_ms} ms`} />
+                <Line label="Location pings" value={num(s.api_process.location_pings)} />
+                <Line label="Live streams open" value={num(s.api_process.sse_connections)} />
+                <Line label="Rate-limited requests" value={num(s.api_process.rate_limited)} />
+                <Line label="Events waiting to be published" value={num(s.outbox.backlog)} />
+                <Line label="Oldest waiting event" value={s.outbox.oldest_unpublished_s == null ? "–" : `${s.outbox.oldest_unpublished_s} s`} />
+                <Text type="supporting">Totals of all running API processes since each one started. Prometheus series are at <Link href={`${API_URL}/metrics`} target="_blank">/metrics</Link>.</Text>
+              </VStack>
+            )}
+          </Block>
+          <Block title="Rejected payment webhooks, last 24 hours">
+            {!s ? <Skeleton height={160} /> : !s.payment_rejections_24h.length ? <Text color="secondary">None.</Text> : (
               <List edge="outset" hasDividers density="compact">
-                {inv.data.results.map((r: any) => (
-                  <ListItem
-                    key={r.name}
-                    startContent={<StatusDot variant={r.violations === 0 ? "success" : "error"} label={r.violations === 0 ? "Passed" : "Failed"} />}
-                    label={CHECKS[r.name] ?? sentence(r.name)}
-                    endContent={<Text hasTabularNumbers>{r.violations}</Text>}
-                  />
-                ))}
+                {s.payment_rejections_24h.map((r: any) => <ListItem key={r.reason} label={sentence(r.reason)} description={`Last ${ago(r.last_at)}`} endContent={<Text hasTabularNumbers>{r.n}</Text>} />)}
               </List>
             )}
           </Block>
+          </VStack>
         </div>
 
         <Block title="Running processes">
@@ -128,42 +157,15 @@ export default function SystemPage() {
           )}
           {failures.map((f: any) => <Text key={f.id} type="supporting" display="block">Failed: {f.name} after {f.attempts} attempts. {f.reason}</Text>)}
         </Block>
-
-        <div className="grid gap-10 lg:grid-cols-2">
-          <Block title="Traffic">
-            {!s ? <Skeleton height={160} /> : (
-              <VStack gap={2}>
-                <Line label="HTTP requests" value={num(s.api_process.requests)} />
-                <Line label="Average response time" value={s.api_process.avg_latency_ms == null ? "–" : `${s.api_process.avg_latency_ms} ms`} />
-                <Line label="Location pings" value={num(s.api_process.location_pings)} />
-                <Line label="Live streams open" value={num(s.api_process.sse_connections)} />
-                <Line label="Rate-limited requests" value={num(s.api_process.rate_limited)} />
-                <Line label="Events waiting to be published" value={num(s.outbox.backlog)} />
-                <Line label="Oldest waiting event" value={s.outbox.oldest_unpublished_s == null ? "–" : `${s.outbox.oldest_unpublished_s} s`} />
-                <Text type="supporting">Totals of all running API processes since each one started. Prometheus series are at <Link href={`${API_URL}/metrics`} target="_blank">/metrics</Link>.</Text>
-              </VStack>
-            )}
-          </Block>
-          <Block title="Rejected payment webhooks, last 24 hours">
-            {!s ? <Skeleton height={160} /> : !s.payment_rejections_24h.length ? <Text color="secondary">None.</Text> : (
-              <List edge="outset" hasDividers density="compact">
-                {s.payment_rejections_24h.map((r: any) => <ListItem key={r.reason} label={sentence(r.reason)} description={`Last ${ago(r.last_at)}`} endContent={<Text hasTabularNumbers>{r.n}</Text>} />)}
-              </List>
-            )}
-          </Block>
-        </div>
       </VStack>
     </OpsShell>
   );
 }
 
-function Block({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <VStack gap={3} as="section" aria-label={title} className="min-w-0">
-      <HStack hAlign="between" vAlign="center">
-        <Heading level={2}>{title}</Heading>
-        {action}
-      </HStack>
+      <Heading level={2}>{title}</Heading>
       {children}
     </VStack>
   );

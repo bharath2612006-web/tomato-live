@@ -1,5 +1,6 @@
 "use client";
 
+import { LayerProvider } from "@astryxdesign/core/Layer";
 import { LinkProvider } from "@astryxdesign/core/Link";
 import { Theme } from "@astryxdesign/core/theme";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -21,7 +22,10 @@ export function Providers({ mode, children }: { mode: Mode; children: ReactNode 
           <LinkProvider component={NextLink}>
             <MotionConfig reducedMotion="user">
               <QueryClientProvider client={client}>
-                <SessionProvider>{children}</SessionProvider>
+                {/* Messages come in at the top: the bottom of a phone screen belongs to the action buttons. */}
+                <LayerProvider toast={{ position: "topEnd", inset: { top: 56 } }}>
+                  <SessionProvider>{children}</SessionProvider>
+                </LayerProvider>
               </QueryClientProvider>
             </MotionConfig>
           </LinkProvider>
