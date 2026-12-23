@@ -288,8 +288,8 @@ against PostGIS and Redis service containers, then the production and Docker bui
 ## AI usage log
 
 This project was built with [Claude Code](https://claude.com/claude-code). Claude wrote the code, tests and
-documentation, following the brief and the instructions in [`CLAUDE.md`](CLAUDE.md). Each commit names the
-model as co-author.
+documentation, following the brief and written instructions. The instruction files are not part of this
+repository. Each commit names the model as co-author.
 
 | Date (IST) | Model | Work |
 | --- | --- | --- |
@@ -312,8 +312,6 @@ checks and reviews found, now fixed:
 - PostgreSQL `NOTIFY` made commits wait for each other under load, so a Redis message replaced it.
 - Simulated riders accepted real orders and then disappeared.
 - Dragging a kitchen ticket by its button also pressed the button.
-
-The full record is in [`TASKS.md`](TASKS.md).
 
 ## Known limitations
 
