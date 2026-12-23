@@ -10,38 +10,36 @@ One TypeScript codebase (`apps/server`) runs as separate processes that share th
 The web app (`apps/web`) is a client of the public API.
 
 ```mermaid
-flowchart LR
-  subgraph Clients
-    C[Customer]
-    K[Restaurant]
-    R[Rider]
-    O[Operations]
-    P[Payment provider]
-  end
+flowchart TB
+  C["Customer, restaurant, rider and operations screens"]
+  P["Payment provider"]
   subgraph API["API process"]
-    H[HTTP routes<br/>JWT, validation, rate limits]
-    W[Payment webhook<br/>HMAC over raw bytes]
-    S[Live tracking<br/>Server-Sent Events]
+    direction LR
+    H["HTTP routes<br/>JWT, validation, rate limits"]
+    W["Payment webhook<br/>HMAC over raw bytes"]
+    S["Live tracking<br/>Server-Sent Events"]
   end
   subgraph Worker["Worker process"]
-    RL[Outbox relay]
-    DQ[Dispatch]
-    EX[Offer expiry]
-    SW[Sweeper, every 1 s]
+    direction LR
+    RL["Outbox relay"]
+    DQ["Dispatch"]
+    EX["Offer expiry"]
+    SW["Sweeper, every 1 s"]
   end
-  PG[(PostgreSQL + PostGIS<br/>source of truth)]
-  RD[(Redis<br/>queues, live events, limits)]
-  OS[(OSRM, optional<br/>road routes)]
+  PG[("PostgreSQL + PostGIS<br/>source of truth")]
+  RD[("Redis<br/>queues, live events, limits")]
+  OS[("OSRM, optional<br/>road routes")]
 
-  C & K & R & O --> H
-  P --> W
-  H -->|state change + outbox row<br/>in one transaction| PG
-  W -->|payment + outbox row<br/>in one transaction| PG
-  PG --> RL --> RD
-  RD --> DQ & EX
+  C -->|requests| H
+  P -->|signed event| W
+  S -->|live updates| C
+  H & W -->|change + event| PG
+  PG -->|new events| RL
+  RL -->|jobs and live events| RD
+  RD -->|jobs| DQ & EX
   DQ & EX & SW --> PG
-  RD --> S --> C & K & R & O
-  OS -.-> API & Worker
+  RD -->|live events| S
+  API & Worker -.-> OS
 ```
 
 | Process | Entry point | Job |
