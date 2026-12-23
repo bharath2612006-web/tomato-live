@@ -305,7 +305,7 @@ function OfferCard({ offer: o, now, busy, onRespond }: { offer: Offer; now: numb
           <Text color="secondary" maxLines={1}>{o.restaurant.address}</Text>
         </VStack>
         <Text hasTabularNumbers>
-          {distance(o.pickup_distance_m)} to the restaurant, then {distance(o.trip_distance_m)} to the customer. Order value {money(o.order_total)}.
+          {distance(o.pickup_distance_m)} to the restaurant, then {distance(o.trip_distance_m)} to the customer, in straight lines. Order value {money(o.order_total)}.
         </Text>
         {/* The countdown changes every second: keep it out of the alert's announcements. */}
         <div aria-live="off">

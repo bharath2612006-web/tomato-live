@@ -16,6 +16,7 @@ reproduce them.
 
 Command: `pnpm simulate:eval` (preset `eval`, seed 42) against the final build on 2026-12-23
 (05:26–05:30 IST), one API and one worker, road routing on.
+Raw output: `reports/sim-eval-final.txt`.
 
 Configuration:
 - 100 riders with capacity 2, 10 restaurants, 200 customers around Bengaluru (12.9716, 77.5946), 3 km spread.

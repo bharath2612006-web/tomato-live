@@ -1,0 +1,32 @@
+Tomato Live simulator — preset "eval" (100 riders, 300 orders in 120 s, capacity 2) against http://localhost:4100
+
+================ RESULT ================
+┌───────────────────────────────────────────────┬──────────────────────┐
+│ (index)                                       │ Values               │
+├───────────────────────────────────────────────┼──────────────────────┤
+│ orders created                                │ 300                  │
+│ payments verified                             │ 300                  │
+│ orders READY (eligible for dispatch)          │ 300                  │
+│ orders assigned                               │ 300                  │
+│ orders delivered                              │ 300                  │
+│ still waiting for capacity                    │ 0                    │
+│ offers seen / accepted / ignored / rejected   │ '330 / 300 / 25 / 5' │
+│ accept 409s (races/expired)                   │ 0                    │
+│ late accepts rejected                         │ '25/25'              │
+│ webhook probes rejected                       │ '0/0'                │
+│ duplicate parallel accepts -> extra successes │ '600 -> 0'           │
+│ DOUBLE ASSIGNMENTS                            │ 0                    │
+│ CAPACITY VIOLATIONS                           │ 0                    │
+│ max orders held by one rider                  │ 2                    │
+│ batched assignments                           │ 190                  │
+│ location pings (errors)                       │ '4797 (0)'           │
+│ HTTP requests / 5xx+network errors / 429      │ '25785 / 0 / 0'      │
+│ API latency p50/p95/p99 ms                    │ '6.5 / 45 / 99.1'    │
+│ location ping p95 ms                          │ 88.2                 │
+│ READY->first offer s p50/p95/p99              │ '0 / 0.1 / 0.2'      │
+│ READY->assigned s p50/p95/p99                 │ '1.6 / 31.6 / 33.1'  │
+│ throughput req/s                              │ 107.4                │
+│ server invariants                             │ 'ALL ZERO'           │
+└───────────────────────────────────────────────┴──────────────────────┘
+report: reports/sim-eval-2026-12-23T00-00-08-970Z.json
+CORRECTNESS: PASS

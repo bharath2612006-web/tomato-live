@@ -50,7 +50,7 @@ on the same platform or on Vercel. It only needs `NEXT_PUBLIC_API_URL` at build 
 | `ADMIN_PASSWORD` | a private value, set before the first migrate/seed |
 | `MOCK_PAYMENTS_ENABLED`, `ENABLE_DEMO_FEATURES` | `true` only on the evaluation/demo deployment |
 | `COOKIE_SECURE` | `true` (HTTPS) |
-| `COOKIE_SAMESITE` | `Lax` when web and API share a site; `None` when they are on different sites |
+| `COOKIE_SAMESITE` | `Lax` when web and API share a site; `None` when they are on different sites. Prefer one parent domain (`app.example.com`, `api.example.com`): some browsers block third-party cookies, and people would then be signed out after 15 minutes |
 | `OSRM_URL` | optional; without it distances are labelled estimates |
 | `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | optional; without them, support uses the deterministic grounded mode |
 | `METRICS_TOKEN` | protects `/metrics` |

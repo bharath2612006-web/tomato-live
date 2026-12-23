@@ -2,7 +2,8 @@
 
 import { DropdownMenu, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { Icon } from "@astryxdesign/core/Icon";
-import { Check, LogOut, Moon, Sun, UserRound } from "lucide-react";
+import { Text } from "@astryxdesign/core/Text";
+import { LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMode } from "@/lib/mode";
 import { useNotify } from "@/lib/notify";
@@ -41,7 +42,7 @@ export function AccountMenu() {
               key={a.role}
               label={s ? s.user.name : a.name}
               description={a.blurb}
-              endContent={s ? <Icon icon={Check} size="sm" label="Signed in" /> : undefined}
+              endContent={s ? <Text type="supporting" color="secondary">Signed in</Text> : undefined}
               onClick={() => (s ? router.push(a.home) : void go(a.email, a.home))}
             />
           );

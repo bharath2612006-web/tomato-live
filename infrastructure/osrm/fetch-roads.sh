@@ -2,7 +2,7 @@
 # Download the drivable road network around Bengaluru from OpenStreetMap (Overpass API).
 # Data (c) OpenStreetMap contributors, ODbL. Output: infrastructure/osrm/data/bengaluru-roads.osm
 set -euo pipefail
-cd "$(dirname "$0")/data"
+cd "$(dirname "$0")"; mkdir -p data; cd data
 BBOX="${ROUTING_BBOX:-12.80,77.44,13.14,77.80}"   # south,west,north,east
 OUT=bengaluru-roads.osm
 [ -s "$OUT" ] && { echo "$OUT already present"; exit 0; }

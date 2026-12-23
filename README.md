@@ -27,6 +27,9 @@ Production Docker images on an M1 MacBook Air (`pnpm simulate:eval`):
 | READY → first offer p50 / p95 / p99 | under 0.05 / 0.1 / 0.2 s |
 | Server invariant checks (10 SQL queries) | all zero |
 
+Simulated riders move at 150 m/s so that every delivery fits into the run. That also frees capacity
+faster than real riders would. Raw output: [`reports/sim-eval-final.txt`](reports/sim-eval-final.txt).
+
 ## Screenshots
 
 Captured from the running app with real data, no mocks, by
