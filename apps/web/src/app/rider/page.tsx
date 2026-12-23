@@ -361,7 +361,8 @@ function OfferTicket({ offer: o, more, now, busy, onRespond, fromBelow }: { offe
       role={isPresent ? "alert" : undefined}
       aria-label={isPresent ? `Incoming offer for order #${shortId(o.order_id)}` : undefined}
       inert={!isPresent}
-      className="pointer-events-auto p-3"
+      // On a phone the page behind must not show through the ticket's torn edge.
+      className={`pointer-events-auto relative p-3 ${fromBelow ? "before:absolute before:inset-x-0 before:bottom-0 before:h-14 before:bg-body" : ""}`}
       initial={away}
       animate={{ y: 0, opacity: 1 }}
       exit={away}

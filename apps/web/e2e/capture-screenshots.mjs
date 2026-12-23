@@ -60,6 +60,7 @@ const PHONE = { width: 390, height: 844 };
 
 const [admin, asha, biryani, ravi] = await Promise.all(["admin", "asha", "biryani", "ravi"].map((n) => login(`${n}@demo.tomato.live`)));
 let orderId;
+const extraIds = [];
 const ONLY_OPS = process.env.ONLY === "ops"; // recapture just the operations screens
 const ONLY_ORDER = process.env.ONLY === "order"; // recapture just the rider, customer and kitchen screens
 try {
@@ -108,6 +109,13 @@ try {
   await custPhone.getByText(/Rider is heading to the restaurant|Rider is on the way/).waitFor({ timeout: 30_000 });
   await sleep(5000);
   await shot(custPhone, "customer-tracking-mobile.png");
+  // A kitchen at work has more than one ticket: three more real orders, cancelled again below.
+  for (const [i, qty] of [[2, 1], [3, 2], [4, 1]]) {
+    const o = await api("/api/orders", { token: asha.token, body: { restaurant_id: rest.id, items: [{ menu_item_id: menu[i % menu.length].id, quantity: qty }] } });
+    extraIds.push(o.id);
+    await api("/api/payments/mock/checkout", { token: asha.token, body: { order_id: o.id } });
+  }
+  await api(`/api/orders/${extraIds[0]}/status`, { token: biryani.token, body: { status: "ACCEPTED" } });
   const kitchen = await pageAs("RESTAURANT", biryani, DESKTOP);
   await kitchen.goto(WEB + "/restaurant");
   await kitchen.getByText(`#${orderId.slice(0, 8)}`).first().waitFor({ timeout: 20_000 });
@@ -145,6 +153,7 @@ try {
   console.log("simulation run", run.id, "keeps running; it cleans up after itself when it ends");
   }
 } finally {
+  for (const id of extraIds) await api(`/api/orders/${id}/status`, { token: biryani.token, body: { status: "CANCELLED", reason: "screenshot" } }).catch((e) => console.warn(String(e)));
   // Finish the demo order for real (pickup, delivery) and take the demo rider offline.
   if (orderId) {
     for (const status of ["PICKED_UP", "DELIVERED"]) await api(`/api/orders/${orderId}/status`, { token: ravi.token, body: { status } }).catch((e) => console.warn(String(e)));

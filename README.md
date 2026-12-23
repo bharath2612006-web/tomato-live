@@ -232,7 +232,7 @@ Every endpoint, payload, error code and assumption, plus a copy-paste lifecycle 
 pnpm test:unit            # state machine, signatures, ETA, batching, surge, delay classification, grounding
 pnpm test:integration     # real PostgreSQL + Redis through HTTP: auth, lifecycle, payments, SSE, support, rate limits
 pnpm test:concurrency     # 14 race scenarios (idempotency x100, duplicate dispatch, accept vs expiry/cancel, ...)
-pnpm test:e2e             # Playwright, 7 tests: full order journey, sessions across tabs, operations screens
+pnpm test:e2e             # Playwright, 8 tests: full order journey, kitchen drag, sessions across tabs, operations screens
 pnpm simulate:eval        # 100 riders / 300 orders / 120 s with correctness checks
 scripts/load-tests/multi-instance.sh checks     # 2 API + 2 workers: 15 cross-instance checks (also: eval, failover, down)
 scripts/load-tests/overload.sh                  # CPU-starved containers, 15x the ping rate

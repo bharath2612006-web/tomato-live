@@ -46,8 +46,8 @@
 /* Condensed headings stand close together when they wrap. Not in the theme: its separate touch-screen scale sets its own spacing. */
 .astryx-heading { line-height: 1.14; }
 
-/* Restaurant names would cover each other on a phone; the photos stay. */
-@media (max-width: 639px) { .map-name { display: none; } }
+/* Restaurant names would cover each other on a small map; the photos stay. */
+@media (max-width: 1023px) { .map-name { display: none; } }
 
 /* The kitchen ticket: paper with grain, torn along a row of holes at the bottom. */
 @layer components {

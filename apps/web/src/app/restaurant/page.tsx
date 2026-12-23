@@ -14,7 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatedNumber } from "@/components/common/metric";
 import { ErrorState, LiveStatus, StatusBadge } from "@/components/common/status";
 import { Stamp, Ticket } from "@/components/common/ticket";
@@ -88,7 +88,7 @@ export default function Kitchen() {
     <RoleShell title="Kitchen" height="fill" status={<LiveStatus status={status} />}>
       <VStack gap={0} height="100%">
         <HStack hAlign="between" vAlign="end" gap={4} paddingInline={5} paddingBlock={4}>
-          <Heading level={1} type="display-1" maxLines={1}>{session!.user.name}</Heading>
+          <Heading level={1} type="display-1" maxLines={2}>{session!.user.name}</Heading>
           <HStack gap={2} vAlign="end" className="shrink-0">
             <span className="figure text-4xl"><AnimatedNumber value={orders.length} /></span>
             <Text weight="semibold">open order{orders.length === 1 ? "" : "s"}</Text>
@@ -148,11 +148,13 @@ export default function Kitchen() {
 function OrderTicket({ order: o, now, busy, onMove, onCancel, onDrop }: { order: Order; now: number; busy: string | null; onMove: (to: string) => void; onCancel: () => void; onDrop: (o: Order, x: number, y: number) => void }) {
   const isPresent = useIsPresent();
   const mouse = useMediaQuery("(pointer: fine)");
+  const dragged = useRef(false);
   const paid = o.payment_status === "PAID";
   const elapsed = minutesSince(o.accepted_at, now);
   const waited = minutesSince(o.ready_at, now);
   const late = o.status === "ACCEPTED" ? elapsed > o.restaurant.prep_minutes : o.status === "PLACED" && paid && minutesSince(o.paid_at, now) > NEW_ORDER_LIMIT_MIN;
   const canMove = o.status === "ACCEPTED" || (o.status === "PLACED" && paid);
+  const cancel = <IconButton variant="ghost" label={`Cancel order ${shortId(o.id)}`} icon={<Icon icon={X} size="sm" />} onClick={onCancel} />;
   return (
     <motion.div
       layoutId={o.id}
@@ -165,6 +167,10 @@ function OrderTicket({ order: o, now, busy, onMove, onCancel, onDrop }: { order:
       drag={canMove && mouse && !busy}
       dragSnapToOrigin
       dragElastic={1}
+      onPointerDownCapture={() => { dragged.current = false; }}
+      onDragStart={() => { dragged.current = true; }}
+      // A ticket dragged by its button carries the button along, so letting go would also press it.
+      onClickCapture={(e) => { if (dragged.current && e.detail > 0) { e.preventDefault(); e.stopPropagation(); } }}
       whileDrag={{ rotate: 2.5, scale: 1.03, zIndex: 20, cursor: "grabbing" }}
       onDragEnd={(e) => { const p = e as PointerEvent; onDrop(o, p.clientX, p.clientY); }}
       className={canMove && mouse ? "cursor-grab select-none" : ""}
@@ -178,9 +184,12 @@ function OrderTicket({ order: o, now, busy, onMove, onCancel, onDrop }: { order:
         </div>
         <VStack gap={3} className="px-4 pb-4 pt-2">
           <ul className="text-lg font-semibold leading-snug">
-            {o.items?.map((i: any) => <li key={i.id} className="flex gap-2"><span className="figure w-5 shrink-0 pt-1 text-2xl text-accent">{i.quantity}</span>{i.name}</li>)}
+            {o.items?.map((i: any) => <li key={i.id} className="flex items-baseline gap-2"><span className="figure w-5 shrink-0 text-2xl text-accent">{i.quantity}</span>{i.name}</li>)}
           </ul>
-          <Text type="supporting" hasTabularNumbers maxLines={1}>{o.customer?.name}, {money(o.total)}</Text>
+          <HStack hAlign="between" vAlign="center" gap={2}>
+            <Text type="supporting" hasTabularNumbers maxLines={1}>{o.customer?.name}, {money(o.total)}</Text>
+            {o.status === "READY" && !o.rider_id && cancel}
+          </HStack>
           {o.status === "ACCEPTED" && (
             <VStack gap={1.5}>
               <HStack hAlign="between" vAlign="end">
@@ -201,13 +210,13 @@ function OrderTicket({ order: o, now, busy, onMove, onCancel, onDrop }: { order:
               <Stamp label="Ready" ink="success" />
             </HStack>
           )}
-          {(o.status === "PLACED" || o.status === "ACCEPTED" || (o.status === "READY" && !o.rider_id)) && (
+          {(o.status === "PLACED" || o.status === "ACCEPTED") && (
             <HStack gap={2} vAlign="center" hAlign="end">
               {o.status === "PLACED" && (paid
                 ? <StackItem size="fill"><Button variant="primary" width="100%" label="Accept" isLoading={busy === o.id + "ACCEPTED"} onClick={() => onMove("ACCEPTED")} /></StackItem>
                 : <StackItem size="fill"><StatusBadge status={o.payment_status} /></StackItem>)}
               {o.status === "ACCEPTED" && <StackItem size="fill"><Button variant="primary" width="100%" label="Mark ready" isLoading={busy === o.id + "READY"} onClick={() => onMove("READY")} /></StackItem>}
-              <IconButton variant="ghost" label={`Cancel order ${shortId(o.id)}`} icon={<Icon icon={X} size="sm" />} onClick={onCancel} />
+              {cancel}
             </HStack>
           )}
         </VStack>
