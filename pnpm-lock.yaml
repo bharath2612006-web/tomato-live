@@ -263,6 +263,9 @@ importers:
       '@astryxdesign/theme-neutral':
         specifier: 0.7.33
         version: 0.7.33(@astryxdesign/core@0.7.33(@stylexjs/stylex@0.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.4)(react@19.3.1)
+      '@fontsource-variable/anek-latin':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@stylexjs/stylex':
         specifier: ^0.19.2
         version: 0.19.2
@@ -754,6 +757,9 @@ packages:
 
   '@fastify/swagger@9.10.0':
     resolution: {integrity: sha512-29BHpYYAApaxRmdi/yFFmVNihO//RpNl2OkJmkAKsThioo/j4E110DwWDCzje75NlHS/n0YsbnJt7boJfJG4dA==}
+
+  '@fontsource-variable/anek-latin@5.3.1':
+    resolution: {integrity: sha512-lDmFd9E4p4hd9d7gB/2MTGTHrXElLiT/uJQ/tVaBCGjA7A95l00i3DusqIStikvd+f7+J3cvwIMEwa1JXT51Yw==}
 
   '@formatjs/fast-memoize@3.1.7':
     resolution: {integrity: sha512-zXfhLpvA6T7+efdt9JLbBwZ00tT7NsBMDVnDu8rpHeNNv8KfRZAMo2gkG0k9lK/Nzc//3kJ9pImsfuJxk3KhUA==}
@@ -3481,6 +3487,8 @@ snapshots:
       yaml: 2.9.1
     transitivePeerDependencies:
       - supports-color
+
+  '@fontsource-variable/anek-latin@5.3.1': {}
 
   '@formatjs/fast-memoize@3.1.7': {}
 

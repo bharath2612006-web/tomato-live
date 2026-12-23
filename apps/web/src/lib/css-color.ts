@@ -24,8 +24,9 @@ export const mapColors = () =>
     surface: "--color-background-surface",
     muted: "--color-icon-disabled",
     success: "--color-success",
-    warning: "--color-data-categorical-orange",
+    available: "--tl-available",
+    warning: "--tl-turmeric",
     info: "--color-info",
-    batch: "--color-data-categorical-purple",
+    batch: "--tl-route",
   });
 export type MapColors = ReturnType<typeof mapColors>;

@@ -8,15 +8,16 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
-import { Section } from "@astryxdesign/core/Section";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import { useQuery } from "@tanstack/react-query";
 import { Crosshair, X } from "lucide-react";
+import { motion } from "motion/react";
 import type { ReactNode } from "react";
 import { ErrorState, StatusBadge } from "@/components/common/status";
+import { Ticket, TicketPart } from "@/components/common/ticket";
 import { api } from "@/lib/api";
 import { ago, clock, distance, duration, money, sentence, shortId } from "@/lib/format";
 import type { MapData, Selection } from "./types";
@@ -34,37 +35,43 @@ export function DetailPanel({ selection, data, token, follow, onFollow, onClose,
 }) {
   const close = <IconButton variant="ghost" size="sm" label="Close details" icon={<Icon icon={X} size="sm" />} onClick={onClose} />;
   const { kind, id } = selection;
-  if (kind === "rider") return <RiderDetail id={id} token={token} follow={follow === id} onFollow={onFollow} onSelect={onSelect} close={close} />;
-  if (kind === "order") return <OrderDetail id={id} token={token} onSelect={onSelect} close={close} />;
-  if (kind === "restaurant") return <RestaurantDetail id={id} data={data} onSelect={onSelect} close={close} />;
-  return <ZoneDetail id={id} data={data} close={close} />;
+  return (
+    <motion.div key={kind + id} className="p-3" initial={{ opacity: 0, y: -18 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 380, damping: 32 }}>
+      <Ticket>
+        {kind === "rider" ? <RiderDetail id={id} token={token} follow={follow === id} onFollow={onFollow} onSelect={onSelect} close={close} />
+          : kind === "order" ? <OrderDetail id={id} token={token} onSelect={onSelect} close={close} />
+          : kind === "restaurant" ? <RestaurantDetail id={id} data={data} onSelect={onSelect} close={close} />
+          : <ZoneDetail id={id} data={data} close={close} />}
+      </Ticket>
+    </motion.div>
+  );
 }
 
 function Top({ title, subtitle, badge, close, children }: { title: string; subtitle?: string; badge?: ReactNode; close: ReactNode; children?: ReactNode }) {
   return (
-    <Section dividers={["bottom"]} padding={4}>
+    <TicketPart>
       <VStack gap={3}>
         <HStack hAlign="between" vAlign="start" gap={2}>
           <VStack gap={0} className="min-w-0">
-            <Heading level={2} type="display-3" maxLines={2}>{title}</Heading>
+            <Heading level={2} type="display-2" maxLines={2}>{title}</Heading>
             {subtitle && <Text type="supporting" hasTabularNumbers>{subtitle}</Text>}
           </VStack>
           <HStack gap={2} vAlign="center">{badge}{close}</HStack>
         </HStack>
         {children}
       </VStack>
-    </Section>
+    </TicketPart>
   );
 }
 
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Section dividers={["bottom"]} padding={4}>
+    <TicketPart torn>
       <VStack gap={2}>
         <Heading level={3}>{title}</Heading>
         {children}
       </VStack>
-    </Section>
+    </TicketPart>
   );
 }
 

@@ -8,9 +8,9 @@ import type { SseStatus } from "@/lib/sse";
 
 const STATUS: Record<string, [label: string, variant: BadgeVariant]> = {
   PLACED: ["Placed", "neutral"],
-  ACCEPTED: ["Preparing", "blue"],
+  ACCEPTED: ["Preparing", "orange"],
   READY: ["Ready", "yellow"],
-  PICKED_UP: ["Picked up", "purple"],
+  PICKED_UP: ["Picked up", "teal"],
   DELIVERED: ["Delivered", "green"],
   CANCELLED: ["Cancelled", "neutral"],
   PAID: ["Paid", "green"],

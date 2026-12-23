@@ -4,6 +4,7 @@ import * as maplibregl from "maplibre-gl";
 import type { Map as MlMap } from "maplibre-gl";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMode, type Mode } from "@/lib/mode";
+import { PITCH, reducedMotion, styleBasemap } from "./basemap";
 
 export type P = { lat: number; lng: number };
 export const BENGALURU: P = { lat: 12.9716, lng: 77.5946 };
@@ -22,16 +23,17 @@ function configureWorker() {
 const MapCtx = createContext<MlMap | null>(null);
 export const useMap = () => useContext(MapCtx);
 
-type Props = { center?: P; zoom?: number; className?: string; children?: ReactNode };
+type Props = { center?: P; zoom?: number; className?: string; tilted?: boolean; controls?: "bottom-left" | "bottom-right"; children?: ReactNode };
 
 /** `className` must position the map (relative or absolute) and give it a size.
+ * `tilted` shows the city at an angle with building depth, and lets people turn it.
  * The base map and its layers are rebuilt when the color mode changes. */
 export function MapCanvas(props: Props) {
   const { mode } = useMode();
   return <MapInner key={mode} mode={mode} {...props} />;
 }
 
-function MapInner({ mode, center = BENGALURU, zoom = 12, className = "", children }: Props & { mode: Mode }) {
+function MapInner({ mode, center = BENGALURU, zoom = 12, className = "", tilted = false, controls = "bottom-right", children }: Props & { mode: Mode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MlMap | null>(null);
 
@@ -43,14 +45,21 @@ function MapInner({ mode, center = BENGALURU, zoom = 12, className = "", childre
       style: STYLE_URL[mode],
       center: [center.lng, center.lat],
       zoom,
-      attributionControl: { compact: true },
-      dragRotate: false,
-      pitchWithRotate: false,
+      attributionControl: false,
+      pitch: tilted ? PITCH : 0,
+      dragRotate: tilted,
+      pitchWithRotate: tilted,
       fadeDuration: 0,
     });
-    m.touchZoomRotate.disableRotation();
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-    m.on("load", () => setMap(m));
+    if (!tilted) m.touchZoomRotate.disableRotation();
+    m.addControl(new maplibregl.AttributionControl({ compact: true }), controls);
+    m.addControl(new maplibregl.NavigationControl({ showCompass: tilted, visualizePitch: tilted }), controls);
+    m.on("load", () => {
+      styleBasemap(m, mode);
+      // The credit line starts folded on small maps so it does not cover the route; one tap opens it.
+      if (m.getContainer().clientWidth < 640) m.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      setMap(m);
+    });
     const ro = new ResizeObserver(() => m.resize());
     ro.observe(ref.current);
     return () => {
@@ -62,7 +71,7 @@ function MapInner({ mode, center = BENGALURU, zoom = 12, className = "", childre
   }, []);
 
   return (
-    <div className={`overflow-hidden bg-muted ${className}`}>
+    <div className={`isolate overflow-hidden bg-muted ${className}`}>
       <div ref={ref} className="size-full" />
       <MapCtx.Provider value={map}>{map && children}</MapCtx.Provider>
     </div>
@@ -93,6 +102,13 @@ export class Interpolator {
     for (const it of this.items.values()) if (now - it.t0 < it.dur) return true;
     return false;
   }
+  /** Compass direction of the last move in degrees, or null for one that has not moved. */
+  heading(id: string): number | null {
+    const it = this.items.get(id);
+    if (!it) return null;
+    const dx = (it.to[0] - it.from[0]) * Math.cos((it.to[1] * Math.PI) / 180), dy = it.to[1] - it.from[1];
+    return Math.hypot(dx, dy) < 2e-5 ? null : (Math.atan2(dx, dy) * 180) / Math.PI;
+  }
   ids() {
     return [...this.items.keys()];
   }
@@ -101,11 +117,12 @@ export class Interpolator {
 export function fitTo(map: MlMap, points: Array<{ lat: number; lng: number } | null | undefined>, opts: { padding?: number | maplibregl.PaddingOptions; maxZoom?: number } = {}) {
   const pts = points.filter((p): p is { lat: number; lng: number } => !!p && Number.isFinite(p.lat) && Number.isFinite(p.lng));
   if (!pts.length) return;
+  const duration = reducedMotion() ? 0 : 900;
   if (pts.length === 1) {
-    map.easeTo({ center: [pts[0]!.lng, pts[0]!.lat], zoom: Math.min(opts.maxZoom ?? 15, 15), duration: 600 });
+    map.easeTo({ center: [pts[0]!.lng, pts[0]!.lat], zoom: Math.min(opts.maxZoom ?? 15, 15), duration });
     return;
   }
   const b = new maplibregl.LngLatBounds();
   for (const p of pts) b.extend([p.lng, p.lat]);
-  map.fitBounds(b, { padding: opts.padding ?? 60, maxZoom: opts.maxZoom ?? 16, duration: 600 });
+  map.fitBounds(b, { padding: opts.padding ?? 60, maxZoom: opts.maxZoom ?? 16, pitch: map.getPitch(), bearing: map.getBearing(), duration });
 }

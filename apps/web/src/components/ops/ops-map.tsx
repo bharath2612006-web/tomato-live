@@ -1,20 +1,24 @@
 "use client";
 
+import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource, MapLayerMouseEvent } from "maplibre-gl";
 import { useEffect, useRef } from "react";
-import { MAP_FONT, useMap, type Interpolator } from "@/components/map/map-canvas";
+import { MAP_FONT, fitTo, useMap, type Interpolator } from "@/components/map/map-canvas";
+import { riderImage, rippleEl } from "@/components/map/markers";
 import { ahead, empty, removeLayers } from "@/components/map/route";
 import { mapColors } from "@/lib/css-color";
 import { riderState, type Layers, type MapData, type Selection } from "./types";
 
 /** All operational layers on one MapLibre map; rider dots are eased between real pings. */
-export function OpsMapLayers({ data, layers, statuses, interp, selection, follow, onSelect }: {
+export function OpsMapLayers({ data, layers, statuses, interp, selection, follow, signal, onSelect }: {
   data: MapData | undefined;
   layers: Layers;
   statuses: Set<string>;
   interp: Interpolator;
   selection: Selection;
   follow: string | null;
+  /** The latest live event about an order. */
+  signal: { orderId: string; color: string } | null;
   onSelect: (s: Selection) => void;
 }) {
   const map = useMap()!;
@@ -25,6 +29,8 @@ export function OpsMapLayers({ data, layers, statuses, interp, selection, follow
   followRef.current = follow;
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const dirty = useRef(true);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
@@ -44,19 +50,14 @@ export function OpsMapLayers({ data, layers, statuses, interp, selection, follow
     src("orders");
     src("riders");
 
-    map.addLayer({ id: "zones-fill", type: "fill", source: "zones", paint: {
-      "fill-color": ["match", ["get", "level"], "HIGH", c.accent, "ELEVATED", c.warning, c.success],
-      "fill-opacity": ["match", ["get", "level"], "HIGH", 0.2, "ELEVATED", 0.13, 0.035],
-    } });
-    map.addLayer({ id: "zones-line", type: "line", source: "zones", paint: {
-      "line-color": ["match", ["get", "level"], "HIGH", c.accent, "ELEVATED", c.warning, c.success],
-      "line-opacity": ["match", ["get", "level"], "NORMAL", 0.25, 0.6], "line-width": 1,
-    } });
+    const level = (high: any, elevated: any, normal: any): any => ["match", ["get", "level"], "HIGH", high, "ELEVATED", elevated, normal];
+    map.addLayer({ id: "zones-fill", type: "fill", source: "zones", paint: { "fill-color": level(c.accent, c.warning, c.success), "fill-opacity": level(0.22, 0.16, 0.03) } });
+    map.addLayer({ id: "zones-line", type: "line", source: "zones", paint: { "line-color": level(c.accent, c.warning, c.success), "line-opacity": level(0.9, 0.8, 0.22), "line-width": level(2, 2, 1) } });
     // Solid lines follow roads; dashed lines are straight estimates.
     for (const [id, estimated] of [["routes-road", false], ["routes-estimate", true]] as const) {
       map.addLayer({ id, type: "line", source: "routes", filter: ["==", ["get", "estimated"], estimated], layout: { "line-cap": "round", "line-join": "round" }, paint: {
-        "line-color": ["case", ["get", "batched"], c.batch, c.ink], "line-width": ["case", ["get", "selected"], 4, 2],
-        "line-opacity": ["case", ["get", "selected"], 0.95, ["get", "batched"], 0.6, 0.35], ...(estimated ? { "line-dasharray": [1.2, 1.6] } : {}),
+        "line-color": ["case", ["get", "selected"], c.accent, ["get", "batched"], c.batch, c.ink], "line-width": ["case", ["get", "selected"], 6, ["get", "batched"], 3, 2],
+        "line-opacity": ["case", ["get", "selected"], 0.95, ["get", "batched"], 0.85, 0.3], ...(estimated ? { "line-dasharray": [1.2, 1.6] } : {}),
       } });
     }
     map.addLayer({ id: "rest-cluster", type: "circle", source: "restaurants", filter: ["has", "point_count"], paint: {
@@ -72,18 +73,27 @@ export function OpsMapLayers({ data, layers, statuses, interp, selection, follow
       "circle-color": c.surface, "circle-radius": ["case", ["get", "selected"], 6, 4], "circle-stroke-color": c.accent, "circle-stroke-width": 2,
     } });
     map.addLayer({ id: "orders-waiting-halo", type: "circle", source: "orders", filter: ["==", ["get", "kind"], "waiting"], paint: {
-      "circle-color": ["case", ["get", "offer"], c.info, c.warning], "circle-radius": 13, "circle-opacity": 0.16,
+      "circle-color": c.warning, "circle-radius": 17, "circle-opacity": 0.3,
     } });
+    // Solid: nobody has been asked. Hollow: a rider has an offer for it.
     map.addLayer({ id: "orders-waiting", type: "circle", source: "orders", filter: ["==", ["get", "kind"], "waiting"], paint: {
-      "circle-color": ["case", ["get", "offer"], c.info, c.warning], "circle-radius": ["case", ["get", "selected"], 8, 6], "circle-stroke-color": c.surface, "circle-stroke-width": 2,
+      "circle-color": ["case", ["get", "offer"], c.surface, c.warning], "circle-radius": ["case", ["get", "selected"], 10, 8], "circle-stroke-color": ["case", ["get", "offer"], c.warning, c.ink], "circle-stroke-width": ["case", ["get", "offer"], 4, 2],
     } });
-    map.addLayer({ id: "riders-halo", type: "circle", source: "riders", paint: {
-      "circle-color": ["match", ["get", "state"], "busy", c.accent, "available", c.success, c.muted],
-      "circle-radius": ["case", ["get", "selected"], 16, 10], "circle-opacity": ["case", ["get", "selected"], 0.25, 0.14],
+    map.addLayer({ id: "riders-halo", type: "circle", source: "riders", filter: ["get", "selected"], paint: {
+      "circle-color": c.accent, "circle-radius": 24, "circle-opacity": 0.22, "circle-stroke-color": c.accent, "circle-stroke-width": 2,
     } });
-    map.addLayer({ id: "riders-dot", type: "circle", source: "riders", paint: {
-      "circle-color": ["match", ["get", "state"], "busy", c.accent, "available", c.success, c.muted],
-      "circle-radius": ["case", ["get", "selected"], 7.5, 5.5], "circle-stroke-color": ["case", ["get", "selected"], c.ink, c.surface], "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1.5],
+    const fills = { busy: c.accent, available: c.available, offline: c.muted };
+    for (const [state, fill] of Object.entries(fills)) {
+      for (const pointing of [true, false]) {
+        const id = `rider-${state}${pointing ? "-moving" : ""}`;
+        if (map.hasImage(id)) map.removeImage(id);
+        map.addImage(id, riderImage(fill, "#ffffff", pointing), { pixelRatio: 2 });
+      }
+    }
+    map.addLayer({ id: "riders-dot", type: "symbol", source: "riders", layout: {
+      "icon-image": ["concat", "rider-", ["get", "state"], ["case", ["get", "moving"], "-moving", ""]],
+      "icon-size": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 13, 0.95, 16, 1.35],
+      "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map", "icon-pitch-alignment": "viewport", "icon-allow-overlap": true, "icon-ignore-placement": true,
     } });
 
     const click = (kind: "rider" | "order" | "restaurant" | "zone") => (e: MapLayerMouseEvent) => {
@@ -131,7 +141,7 @@ export function OpsMapLayers({ data, layers, statuses, interp, selection, follow
         if (!L[state]) continue;
         const p = interp.get(id);
         if (!p) continue;
-        features.push({ type: "Feature", geometry: { type: "Point", coordinates: p }, properties: { id, state, selected: s?.kind === "rider" && s.id === id } });
+        features.push({ type: "Feature", geometry: { type: "Point", coordinates: p }, properties: { id, state, heading: interp.heading(id) ?? 0, moving: interp.heading(id) !== null, selected: s?.kind === "rider" && s.id === id } });
       }
       (map.getSource("riders") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features });
       const f = followRef.current;
@@ -152,6 +162,14 @@ export function OpsMapLayers({ data, layers, statuses, interp, selection, follow
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
+
+  // Open on the activity, not on the whole district.
+  const framed = useRef(false);
+  useEffect(() => {
+    if (framed.current || !data?.orders.length) return;
+    framed.current = true;
+    fitTo(map, data.orders.flatMap((o) => [{ lat: o.pickup_lat, lng: o.pickup_lng }, { lat: o.dropoff_lat, lng: o.dropoff_lng }]), { padding: { top: 70, bottom: 30, left: 40, right: 60 }, maxZoom: 14.5 });
+  }, [data, map]);
 
   // Static layers follow the polled snapshot.
   useEffect(() => {
@@ -203,6 +221,18 @@ export function OpsMapLayers({ data, layers, statuses, interp, selection, follow
   useEffect(() => {
     dirty.current = true;
   }, [layers, selection]);
+
+  // A ring where each live event happened. Capped, so a burst cannot flood the page.
+  const ripples = useRef(0);
+  useEffect(() => {
+    if (!signal || ripples.current >= 14) return;
+    const o = dataRef.current?.orders.find((x) => x.id === signal.orderId);
+    if (!o) return;
+    const at: [number, number] = o.status === "PICKED_UP" ? [o.dropoff_lng, o.dropoff_lat] : [o.pickup_lng, o.pickup_lat];
+    const marker = new maplibregl.Marker({ element: rippleEl(signal.color) }).setLngLat(at).addTo(map);
+    ripples.current++;
+    setTimeout(() => { marker.remove(); ripples.current--; }, 1150);
+  }, [signal, map]);
 
   return null;
 }

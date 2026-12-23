@@ -7,18 +7,20 @@ import { Button } from "@astryxdesign/core/Button";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
-import { Layout, LayoutContent, LayoutPanel } from "@astryxdesign/core/Layout";
-import { Section } from "@astryxdesign/core/Section";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { ViewTransition, useEffect, useState } from "react";
+import { Leaf } from "@/components/common/leaf";
 import { Line } from "@/components/common/line";
-import { ErrorState, LiveStatus, StatusBadge } from "@/components/common/status";
+import { AnimatedNumber } from "@/components/common/metric";
+import { ErrorState, LiveStatus, StatusBadge, statusLabel } from "@/components/common/status";
+import { Stamp, Ticket, TicketPart } from "@/components/common/ticket";
 import { CustomerShell } from "@/components/customer/customer-shell";
 import { OrderProgress } from "@/components/customer/order-progress";
 import { TrackingMap } from "@/components/customer/tracking-map";
@@ -32,6 +34,10 @@ import { useEventStream } from "@/lib/sse";
 
 type Eta = { stage: string; eta_minutes: number | null; eta_at?: string | null; remaining_m: number | null; confidence: string; note: string; stale_location: boolean; location_age_s: number | null; batched: boolean; basis: string };
 type RiderLoc = { rider_id: string; name?: string; lat: number; lng: number; last_seen?: string };
+
+// Room for the ticket that floats over the map.
+const WIDE_FRAME = { top: 90, bottom: 60, left: 70, right: 500 };
+const NARROW_FRAME = { top: 110, bottom: 60, left: 60, right: 50 };
 
 const STAGE_COPY: Record<string, string> = {
   AWAITING_RESTAURANT: "Waiting for the restaurant",
@@ -124,89 +130,108 @@ export default function TrackOrder() {
 
   const map = (
     <div className="relative h-full">
-      {o ? <TrackingMap className="absolute inset-0" pickup={o.pickup} dropoff={o.dropoff} rider={terminal ? null : rider} route={terminal ? null : route} stale={stale} /> : <Skeleton height="100%" />}
-      <HStack gap={2} vAlign="center" className="absolute left-3 top-3 rounded-md bg-popover pr-3 shadow-low">
+      {o ? <TrackingMap className="absolute inset-0" padding={wide ? WIDE_FRAME : NARROW_FRAME} pickup={o.pickup} dropoff={o.dropoff} rider={terminal ? null : rider} route={terminal ? null : route} stale={stale} /> : <Skeleton height="100%" />}
+      <VStack gap={2} hAlign="start" className="absolute left-3 top-3">
+      <HStack gap={2} vAlign="center" className="rounded-md bg-popover pr-3 shadow-med">
         <Button variant="ghost" size="sm" label="Orders" icon={<Icon icon={ArrowLeft} size="sm" />} href="/customer/orders" />
         {!terminal && <LiveStatus status={status} />}
       </HStack>
       {route && !terminal && (
-        <Text type="supporting" className="absolute bottom-2 left-3 rounded-sm bg-popover px-2 py-0.5">
+        <Text type="supporting" className="rounded-md bg-popover px-2.5 py-1 shadow-med">
           {road ? "Road route" : "Dashed line: straight-line estimate, not a road route"}
         </Text>
       )}
+      </VStack>
     </div>
   );
 
-  const details = !o ? <VStack gap={3} padding={5}><Skeleton height={32} width="60%" /><Skeleton height={200} /></VStack> : (
-    <VStack gap={0}>
-      <Section dividers={["bottom"]} padding={5}>
-        <VStack gap={3}>
+  const details = !o ? <Ticket><TicketPart><VStack gap={3}><Skeleton height={64} width="60%" /><Skeleton height={240} /></VStack></TicketPart></Ticket> : (
+    <Ticket>
+      <TicketPart>
+        <VStack gap={4}>
           <HStack hAlign="between" vAlign="center">
             <Text type="supporting" hasTabularNumbers>Order #{shortId(o.id)}</Text>
-            <StatusBadge status={o.status} />
+            {!terminal && <StatusBadge status={o.status} />}
           </HStack>
           <Headline order={o} eta={eta} />
+          {!terminal && o.payment_status === "PAID" && <Stages order={o} />}
           {eta && !terminal && o.payment_status === "PAID" && <EtaBasis eta={eta} />}
           {o.payment_status === "PENDING" && o.status === "PLACED" && (
-            <Button variant="primary" size="lg" width="100%" label={`Pay ${money(o.total)}`} isLoading={busy === "pay"} onClick={pay} />
+            <Button variant="primary" size="lg" width="100%" elevation="med" label={`Pay ${money(o.total)}`} isLoading={busy === "pay"} onClick={pay} />
           )}
         </VStack>
-      </Section>
+      </TicketPart>
 
-      {o.rider && !terminal && (
-        <Section dividers={["bottom"]} padding={5}>
-          <HStack gap={3} vAlign="center">
-            <Avatar name={o.rider.name} size="md" />
-            <VStack gap={0}>
-              <Text weight="semibold">{o.rider.name}</Text>
-              <Text type="supporting" hasTabularNumbers>{lastPing ? `Location updated ${ago(new Date(lastPing).toISOString(), now)}` : "Waiting for the first location"}</Text>
-            </VStack>
-          </HStack>
-          {stale && <Banner status="warning" title="The rider's position may be out of date" className="mt-3" />}
-        </Section>
-      )}
+      <AnimatePresence initial={false}>
+        {o.rider && !terminal && (
+          <motion.div key="rider" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+            <Leaf className="px-5 py-4">
+              <HStack gap={3} vAlign="center">
+                <Avatar name={o.rider.name} size="md" />
+                <VStack gap={0}>
+                  <Heading level={2}>{o.rider.name}</Heading>
+                  <Text type="supporting" hasTabularNumbers>{lastPing ? `Location updated ${ago(new Date(lastPing).toISOString(), now)}` : "Waiting for the first location"}</Text>
+                </VStack>
+              </HStack>
+              {stale && <Banner status="warning" title="The rider's position may be out of date" className="mt-3" />}
+            </Leaf>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      <Section dividers={["bottom"]} padding={5}>
+      <TicketPart>
         {o.status === "CANCELLED" && (
           <Banner status="info" title={`Cancelled${o.cancelled_by ? ` by ${String(o.cancelled_by).toLowerCase()}` : ""}`} description={o.cancel_reason ?? undefined} className="mb-4" />
         )}
         <OrderProgress order={o} />
-      </Section>
+      </TicketPart>
 
-      <Section dividers={["bottom"]} padding={5}>
+      <TicketPart torn>
         <VStack gap={2}>
-          <Heading level={2}>{o.restaurant.name}</Heading>
+          <Heading level={2} type="display-3">{o.restaurant.name}</Heading>
           {o.items?.map((i: any) => <Line key={i.id} label={`${i.quantity} × ${i.name}`} value={money(i.unit_price * i.quantity)} />)}
           <Line label="Delivery" value={money(o.delivery_fee)} />
-          <Line label="Total" value={money(o.total)} isStrong />
-          <Line label="Payment" value={<StatusBadge status={o.payment_status} />} />
+          <HStack hAlign="between" vAlign="center" className="pt-2">
+            <VStack gap={1}>
+              <Text weight="bold">Total</Text>
+              <span className="figure text-3xl">{money(o.total)}</span>
+            </VStack>
+            <Stamp label={statusLabel(o.payment_status)} ink={o.payment_status === "PAID" ? "success" : o.payment_status === "FAILED" ? "accent" : "muted"} />
+          </HStack>
           {o.dropoff.address && <Text type="supporting">Delivering to {o.dropoff.address}</Text>}
         </VStack>
-      </Section>
+      </TicketPart>
 
-      <Section dividers={["bottom"]} padding={5}>
+      <TicketPart torn>
         <Collapsible trigger="Help with this order" defaultIsOpen={false}>
           <div className="h-96"><SupportChat token={token} orderId={id} /></div>
         </Collapsible>
-      </Section>
+      </TicketPart>
 
       {(o.status === "PLACED" || o.status === "ACCEPTED") && (
-        <VStack gap={2} padding={5}>
-          <Button variant="destructive" width="100%" label="Cancel order" onClick={() => setCancelOpen(true)} />
-          <Text type="supporting">You can cancel until the food is ready.</Text>
-        </VStack>
+        <TicketPart torn>
+          <VStack gap={2}>
+            <Button variant="destructive" width="100%" label="Cancel order" onClick={() => setCancelOpen(true)} />
+            <Text type="supporting">You can cancel until the food is ready.</Text>
+          </VStack>
+        </TicketPart>
       )}
-    </VStack>
+    </Ticket>
   );
 
   return (
     <CustomerShell height={wide ? "fill" : "auto"}>
       {wide ? (
-        <Layout height="fill" content={<LayoutContent padding={0} isScrollable={false}>{map}</LayoutContent>} end={<LayoutPanel width={420} padding={0} hasDivider isScrollable label="Order status">{details}</LayoutPanel>} />
+        <div className="relative h-full overflow-hidden">
+          <div className="absolute inset-0">{map}</div>
+          <div role="complementary" aria-label="Order status" className="pointer-events-none absolute inset-y-0 right-0 w-[440px] overflow-y-auto px-4 pb-10 pt-5 [scrollbar-width:none]">
+            <ViewTransition name="order-ticket" share="sheet" default="none"><div className="pointer-events-auto">{details}</div></ViewTransition>
+          </div>
+        </div>
       ) : (
         <>
-          <div className="h-[46svh]">{map}</div>
-          {details}
+          <div className="h-[52svh]">{map}</div>
+          <div className="relative z-1 mx-auto -mt-2 max-w-xl px-3 pb-8">{details}</div>
         </>
       )}
       <AlertDialog
@@ -224,20 +249,38 @@ export default function TrackOrder() {
 }
 
 function Headline({ order: o, eta }: { order: any; eta: Eta | null }) {
-  const title = (t: string) => <Heading level={1} type="display-3">{t}</Heading>;
-  if (o.status === "DELIVERED") return title(`Delivered at ${shortTime(o.delivered_at)}`);
+  const title = (t: string) => <Heading level={1} type="display-2">{t}</Heading>;
+  if (o.status === "DELIVERED") return <VStack gap={3} hAlign="start"><Stamp label="Delivered" ink="success" className="mt-1" />{title(`Delivered at ${shortTime(o.delivered_at)}`)}</VStack>;
   if (o.status === "CANCELLED") return title("Order cancelled");
   if (o.payment_status !== "PAID") return title(o.payment_status === "FAILED" ? "Payment failed" : "Waiting for payment");
   return (
-    <VStack gap={0}>
-      <Text color="secondary">{STAGE_COPY[eta?.stage ?? "AWAITING_RESTAURANT"]}</Text>
+    <VStack gap={2}>
+      <Text weight="semibold">{STAGE_COPY[eta?.stage ?? "AWAITING_RESTAURANT"]}</Text>
       {eta?.eta_minutes == null ? title("No arrival time yet") : (
-        <HStack gap={2} vAlign="end">
-          <Heading level={1} type="display-2">{eta.eta_minutes} min</Heading>
-          <Text color="secondary" hasTabularNumbers className="pb-1">arriving {shortTime(eta.eta_at ?? new Date(Date.now() + eta.eta_minutes * 60_000).toISOString())}</Text>
+        <HStack gap={3} vAlign="end">
+          <h1 className="figure text-7xl text-accent"><AnimatedNumber value={eta.eta_minutes} /><span className="sr-only"> minutes to go</span></h1>
+          <VStack gap={0} className="pb-0.5">
+            <Text weight="bold">min</Text>
+            <Text color="secondary" hasTabularNumbers>arriving {shortTime(eta.eta_at ?? new Date(Date.now() + eta.eta_minutes * 60_000).toISOString())}</Text>
+          </VStack>
         </HStack>
       )}
     </VStack>
+  );
+}
+
+/** Four stretches of the trip. Each fills when its real event has happened; the current one is half full. */
+function Stages({ order: o }: { order: any }) {
+  const done = [o.accepted_at, o.ready_at, o.picked_up_at, o.delivered_at];
+  const current = done.findIndex((d) => !d);
+  return (
+    <HStack gap={1} aria-hidden>
+      {done.map((d, i) => (
+        <div key={i} className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+          <motion.div className="h-full origin-left rounded-full bg-(--color-accent)" initial={false} animate={{ scaleX: d ? 1 : i === current ? 0.45 : 0 }} transition={{ type: "spring", stiffness: 120, damping: 22 }} />
+        </div>
+      ))}
+    </HStack>
   );
 }
 

@@ -6,6 +6,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { HStack, StackItem } from "@astryxdesign/core/Stack";
+import { MediaTheme } from "@astryxdesign/core/theme";
 import { BookOpen } from "lucide-react";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -28,7 +29,7 @@ export function OpsShell({ title, status, actions, end, flush = false, isScrolla
   children: ReactNode;
 }) {
   return (
-    <AppShell height="fill" contentPadding={0} sideNav={<OpsNav />} mobileNav={{ breakpoint: "md" }}>
+    <AppShell variant="wash" height="fill" contentPadding={0} sideNav={<MediaTheme mode="dark"><OpsNav /></MediaTheme>} mobileNav={{ breakpoint: "md" }}>
       <Layout
         height="fill"
         header={
