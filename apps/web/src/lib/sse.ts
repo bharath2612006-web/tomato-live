@@ -108,7 +108,8 @@ export function useEventStream(
         }
         attempt++;
         setStatus("reconnecting");
-        await new Promise((r) => setTimeout(r, Math.min(15_000, 1000 * 2 ** Math.min(attempt, 4))));
+        // Spread out, so that everyone who lost the same server does not come back in the same instant.
+        await new Promise((r) => setTimeout(r, Math.min(15_000, 1000 * 2 ** Math.min(attempt, 4)) * (0.5 + Math.random() / 2)));
       }
     };
     void run();
