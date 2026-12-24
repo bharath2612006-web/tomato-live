@@ -20,7 +20,12 @@ const service = process.env.SERVICE_NAME ?? 'tomato';
 export const pool = makePool(config.DATABASE_POOL_MAX, service);
 /** Bulkhead for the high-frequency ping path (connections are opened lazily, so other processes pay nothing). */
 export const locationPool = makePool(config.LOCATION_POOL_MAX, `${service}:location`);
-for (const p of [pool, locationPool]) p.on('error', (err) => logger.error({ err }, 'pg pool error'));
+for (const p of [pool, locationPool]) {
+  p.on('error', (err) => logger.error({ err }, 'pg pool error'));
+  // The pool listens only to idle connections. If the database drops one that is in use, its query fails and is
+  // handled there; without a listener the same error would also end the process.
+  p.on('connect', (c) => c.on('error', (err) => logger.warn({ err: err.message }, 'database connection lost')));
+}
 export const closePools = () => Promise.allSettled([pool.end(), locationPool.end()]);
 
 const OVERLOAD_CODES = new Set([
