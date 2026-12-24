@@ -106,8 +106,10 @@ prioritizes long-waiting orders.
 
 `route-planner.ts`:
 
-- `planRoute(start, jobs)` enumerates the feasible stop sequences (each pickup before its
-  drop-off) for up to two orders and picks the shortest. In dispatch, distances are
+- `planRoute(start, jobs)` finds the stop sequence with the least distance plus delivery times, each
+  pickup before its drop-off. Up to five orders it is exact (dynamic programming over what has been
+  picked up and delivered). Above that, orders are inserted one at a time at their cheapest
+  place and then moved while that helps. Both take about a millisecond at every allowed capacity (1 to 10). In dispatch, distances are
   estimated as haversine × `ROAD_FACTOR` 1.5, because the transaction must not wait for a
   network service. The accepted route shown to people uses OSRM when it runs. Times use `AVG_SPEED_KMPH` 22 plus pickup (3 min) and
   drop-off (2 min) overhead.
