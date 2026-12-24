@@ -33,11 +33,11 @@ export type DelayResult = {
 };
 
 // Thresholds (minutes). Generous on purpose: classify only clear delays.
-const T = { payment: 5, accept: 5, prepGrace: 5, assign: 4, pickupGrace: 8, deliveryGrace: 10, offline: 1 };
+const T = { payment: 5, accept: 5, prepGrace: 5, assign: 4, pickup: 13, deliveryGrace: 10 };
 const mins = (a?: string | Date | null, b?: number | string | Date | null) =>
   a ? ((b ? new Date(b).getTime() : Date.now()) - new Date(a).getTime()) / 60_000 : null;
-/** Expected ride from the restaurant to the customer at 22 km/h; trip_m is the straight-line distance. */
-const rideMinutes = (trip_m?: number | null) => (trip_m ? (trip_m * config.ROAD_FACTOR) / 1000 / 22 * 60 : 15);
+/** Expected ride from the restaurant to the customer; trip_m is the straight-line distance. */
+const rideMinutes = (trip_m?: number | null) => (trip_m ? (trip_m * config.ROAD_FACTOR) / 1000 / config.AVG_SPEED_KMPH * 60 : 15);
 const iso = (d?: string | Date | null) => (d ? new Date(d).toISOString() : null);
 
 export function classifyDelay(i: DelayInput): DelayResult {
@@ -54,9 +54,25 @@ export function classifyDelay(i: DelayInput): DelayResult {
   if (i.status === 'DELIVERED') {
     const total = mins(i.created_at, i.delivered_at ?? undefined)!;
     const expected = i.prep_minutes + T.accept + T.assign + rideMinutes(i.trip_m) + T.deliveryGrace;
-    return total <= expected
-      ? r('ON_TIME', false, 0.9, [`Delivered in ${fmt(total)} (budget ${fmt(expected)}).`], 'None.')
-      : r('DELIVERY_DELAY', true, 0.6, [`Delivered in ${fmt(total)}, over the ${fmt(expected)} budget.`], 'Review the slowest stage in the timeline.');
+    if (total <= expected) return r('ON_TIME', false, 0.9, [`Delivered in ${fmt(total)} (budget ${fmt(expected)}).`], 'None.');
+    const late = `Delivered in ${fmt(total)}, over the ${fmt(expected)} budget.`;
+    // The reason is the stage that ran over its own limit by most.
+    const search: DelayCategory = i.offers_expired >= 2 && i.offers_expired >= i.no_rider_events ? 'OFFER_TIMEOUT' : i.no_rider_events > 0 ? 'NO_RIDERS_AVAILABLE' : 'INSUFFICIENT_DATA';
+    const stages: Array<[DelayCategory, string, DelayInput['paid_at'], DelayInput['paid_at'], number]> = [
+      ['PAYMENT_PENDING', 'Payment', i.created_at, i.paid_at, T.payment],
+      ['RESTAURANT_ACCEPTANCE_DELAY', 'Acceptance by the restaurant', i.paid_at, i.accepted_at, T.accept],
+      ['RESTAURANT_PREPARATION_DELAY', 'Preparation', i.accepted_at, i.ready_at, i.prep_minutes + T.prepGrace],
+      [search, 'Finding a rider', i.ready_at, i.assigned_at, T.assign],
+      ['PICKUP_DELAY', 'Pickup', i.assigned_at, i.picked_up_at, T.pickup],
+      ['DELIVERY_DELAY', 'The ride to the customer', i.picked_up_at, i.delivered_at, rideMinutes(i.trip_m) + T.deliveryGrace],
+    ];
+    const worst = stages.flatMap(([category, name, from, to, limit]) => {
+      const took = from && to ? mins(from, to)! : 0;
+      return took > limit ? [{ category, over: took - limit, evidence: `${name} took ${fmt(took)} (limit ${fmt(limit)}).` }] : [];
+    }).sort((a, b) => b.over - a.over)[0];
+    return worst
+      ? r(worst.category, true, 0.8, [late, worst.evidence], 'Review this stage in the timeline.')
+      : r('INSUFFICIENT_DATA', true, 0.4, [late, 'No single stage is recorded as over its limit.'], 'Review the timeline.');
   }
 
   if (i.payment_status !== 'PAID') {
@@ -85,27 +101,28 @@ export function classifyDelay(i: DelayInput): DelayResult {
       return r('OFFER_TIMEOUT', true, 0.85, [`Ready ${fmt(w)} ago; ${i.offers_expired} offers expired without a response${i.offers_rejected ? `, ${i.offers_rejected} rejected` : ''}.`], 'Contact nearby riders; consider incentives for this pickup.');
     }
     if (i.no_rider_events > 0) {
-      return r('NO_RIDERS_AVAILABLE', true, 0.85, [`Ready ${fmt(w)} ago; ${i.no_rider_events} dispatch attempts found no free rider in range.`], 'Widen the radius or reposition idle riders toward this zone.');
+      return r('NO_RIDERS_AVAILABLE', true, 0.85, [`Ready ${fmt(w)} ago; at least ${i.no_rider_events} dispatch attempts found no free rider in range.`], 'Widen the radius or reposition idle riders toward this zone.');
     }
     return r('INSUFFICIENT_DATA', true, 0.4, [`Ready ${fmt(w)} ago without assignment; no dispatch outcome recorded yet.`], 'Check the dispatch worker and queue health.');
   }
   // Assigned: rider liveness first.
   const silent = mins(i.rider_last_seen ?? null, now);
-  if (silent !== null && silent > T.offline) {
-    return r('RIDER_OFFLINE', true, 0.9, [`Assigned rider's last location was ${fmt(silent)} ago (offline after 1 min).`], 'Call the rider; reassign if unreachable.');
+  const offlineAfter = config.RIDER_OFFLINE_AFTER_SECONDS / 60;
+  if (silent !== null && silent > offlineAfter) {
+    return r('RIDER_OFFLINE', true, 0.9, [`Assigned rider's last location was ${fmt(silent)} ago (offline after ${fmt(offlineAfter)}).`], 'Call the rider; reassign if unreachable.');
   }
   if (i.status === 'READY') {
     const w = mins(i.assigned_at, now)!;
-    return w > T.pickupGrace + 5
+    return w > T.pickup
       ? r('PICKUP_DELAY', true, 0.75, [`Rider assigned ${fmt(w)} ago and has not picked up.`], 'Check rider progress toward the restaurant.')
-      : r('ON_TIME', false, 0.8, [`Rider assigned ${fmt(w)} ago, heading to the restaurant.`], 'None.');
+      : r('ON_TIME', false, 0.8, [`Rider assigned ${fmt(w)} ago; the order is not picked up yet.`], 'None.');
   }
   if (i.status === 'PICKED_UP') {
     const w = mins(i.picked_up_at, now)!;
     const expected = rideMinutes(i.trip_m) + T.deliveryGrace;
     return w > expected
       ? r('DELIVERY_DELAY', true, 0.7, [`Picked up ${fmt(w)} ago; expected ~${fmt(expected)} including grace.`], 'Check rider route; inform the customer.')
-      : r('ON_TIME', false, 0.85, [`On the way for ${fmt(w)} of ~${fmt(expected)}.`], 'None.');
+      : r('ON_TIME', false, 0.85, [`Picked up ${fmt(w)} ago; the trip is expected to take up to ${fmt(expected)}.`], 'None.');
   }
   return r('INSUFFICIENT_DATA', false, 0.3, ['Not enough data to classify.'], 'None.');
 }
