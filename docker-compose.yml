@@ -13,8 +13,10 @@ services:
     command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB", "-c", "jit=off"]
     ports: ["127.0.0.1:55432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tomato -d tomato"]
+      # Over TCP: while a new database is being set up, a temporary server answers on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tomato -d tomato"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -23,6 +25,7 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     ports: ["127.0.0.1:56379:6379"]
     volumes: [redisdata:/data]
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -49,6 +52,13 @@ services:
     <<: *server
     command: ["node", "dist/api.js"]
     env_file: [.env.docker]
+    restart: unless-stopped
+    stop_grace_period: 15s   # the API gives itself 10 s to finish requests
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:4100/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     ports: ["127.0.0.1:4100:4100"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -58,6 +68,8 @@ services:
     <<: *server
     command: ["node", "dist/worker.js"]
     env_file: [.env.docker]
+    restart: unless-stopped
+    stop_grace_period: 20s   # the worker gives itself 15 s to finish jobs
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -67,6 +79,7 @@ services:
     command: ["node", "dist/simrunner.js"]
     env_file: [.env.docker]
     environment: { API_URL: "http://api:4100" }
+    restart: unless-stopped
     depends_on: [api]
   web:
     profiles: [app]
@@ -75,6 +88,7 @@ services:
       dockerfile: infrastructure/docker/web.Dockerfile
       args: { NEXT_PUBLIC_API_URL: "http://localhost:4100" }
     ports: ["127.0.0.1:3200:3000"]
+    restart: unless-stopped
     depends_on: [api]
 volumes:
   pgdata:
