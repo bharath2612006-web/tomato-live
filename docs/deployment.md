@@ -54,6 +54,7 @@ on the same platform or on Vercel. It only needs `NEXT_PUBLIC_API_URL` at build 
 | `COOKIE_SAMESITE` | `Lax` when web and API share a site; `None` when they are on different sites. Prefer one parent domain (`app.example.com`, `api.example.com`): some browsers block third-party cookies, and people would then be signed out after 15 minutes |
 | `OSRM_URL` | optional; without it distances are labelled estimates |
 | `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | optional; without them, support uses the deterministic grounded mode |
+| `GOOGLE_CLIENT_ID` | optional; turns on "Continue with Google" (see below) |
 | `METRICS_TOKEN` | protects `/metrics` |
 
 Release steps: run `node dist/migrate.js --seed` once (idempotent), then start the API and
@@ -73,6 +74,21 @@ SSE, and should retry another copy when one refuses the connection.
 `pnpm routing:setup` downloads the Bengaluru roads from OpenStreetMap and builds the OSRM graph;
 `pnpm routing:up` starts the service. For another city, set `ROUTING_BBOX`. The data is
 © OpenStreetMap contributors (ODbL), and the attribution on the maps must stay visible.
+
+## Google sign-in (optional)
+
+Needs a web client ID from Google. It is public; the client secret is not used and must not be copied here.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/auth/clients), pick or create a project and fill in
+   the consent screen (app name, support email, audience "External").
+2. Create a client of type **Web application**. Under **Authorized JavaScript origins** add
+   `http://localhost` and `http://localhost:3200`, and for a deployment its web address, such as `https://app.example.com`.
+   Redirect URIs stay empty.
+3. Set `GOOGLE_CLIENT_ID` to the client ID and restart the API. The web app needs no rebuild: it asks the API.
+4. While the consent screen is in "Testing", only the listed test users can sign in. Publish it to let anyone in.
+
+The page loads Google's script from `accounts.google.com`, and the API fetches Google's public keys from
+`www.googleapis.com`. If a Content Security Policy is added later, it has to allow the first.
 
 ## Security implications of the evaluation configuration
 

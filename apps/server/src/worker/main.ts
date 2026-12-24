@@ -7,13 +7,13 @@ import { closePools, pool } from '../db/pool';
 import { redis } from '../lib/redis';
 import { bullConnection, enqueueDispatch, QUEUE } from '../lib/queues';
 import { dispatchDuration } from '../lib/metrics';
-import { dispatchOrder, dueOrders, expireOffer, expireOverdueOffers, reconsiderNear } from '../modules/dispatch/engine';
+import { dispatchOrder, dueOrders, expireOffer, expireOverdueOffers, reconsiderNear, releaseSilentRiders } from '../modules/dispatch/engine';
 import { CH } from '../modules/tracking/live';
 import { computeZones } from '../modules/dispatch/surge';
 import { drainOutbox, listenOutbox, relayPollMs } from './relay';
 
 const id = instanceId;
-const stats = { dispatched: 0, no_rider: 0, skipped: 0, expired_by_sweeper: 0, swept: 0, started_at: new Date().toISOString() };
+const stats = { dispatched: 0, no_rider: 0, gave_up: 0, skipped: 0, unassigned: 0, expired_by_sweeper: 0, swept: 0, started_at: new Date().toISOString() };
 
 const dispatchWorker = new Worker(QUEUE.dispatch, async (job) => {
   if (job.name === 'kick') {
@@ -24,7 +24,7 @@ const dispatchWorker = new Worker(QUEUE.dispatch, async (job) => {
   const t = performance.now();
   const res = await dispatchOrder(job.data.orderId, job.data.reason);
   dispatchDuration.observe({ result: res.result }, (performance.now() - t) / 1000);
-  if (res.result === 'offered') stats.dispatched++; else if (res.result === 'no_rider') stats.no_rider++; else stats.skipped++;
+  if (res.result === 'offered') stats.dispatched++; else if (res.result === 'no_rider') stats.no_rider++; else if (res.result === 'gave_up') stats.gave_up++; else stats.skipped++;
   return res;
 }, { connection: bullConnection(), concurrency: config.DISPATCH_CONCURRENCY });
 
@@ -59,6 +59,7 @@ const timers = [
   }),
   every(5000, 'zones', async () => { if (await claimTick('zones', 5000)) await computeZones(); }),
   every(5000, 'heartbeat', () => beat('worker', stats)),
+  every(5000, 'silent-riders', async () => { if (await claimTick('silent-riders', 5000)) stats.unassigned += (await releaseSilentRiders()).length; }),
   every(5000, 'offline', async () => {
     if (!(await claimTick('offline', 5000))) return;
     // Announce riders that just crossed the offline threshold (UI only; eligibility is computed from last_seen at query time).

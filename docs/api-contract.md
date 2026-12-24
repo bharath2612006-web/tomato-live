@@ -1,7 +1,7 @@
 # API contract
 
 Base URL (local): `http://localhost:4100`. Interactive OpenAPI docs: **`/docs`**; JSON at
-`/docs/json`. All required endpoints use exactly the paths from the brief, with no `/v1`
+`/docs/json` and `/openapi.json`. All required endpoints use exactly the paths from the brief, with no `/v1`
 prefix and no response envelope.
 
 Auth: `Authorization: Bearer <JWT>` (HS256). Roles: `CUSTOMER`, `RESTAURANT`, `RIDER`, `ADMIN`.
@@ -21,11 +21,11 @@ Stack traces and SQL never leak; 5xx responses return `INTERNAL_ERROR`.
 | Status | Typical codes |
 | --- | --- |
 | 400 | `VALIDATION_ERROR`, `IDEMPOTENCY_KEY_REQUIRED`, `MALFORMED_SIGNATURE`, `MISSING_SIGNATURE`, `INVALID_PAYLOAD` |
-| 401 | `UNAUTHORIZED` (missing token), `INVALID_TOKEN`, `TOKEN_EXPIRED`, `INVALID_REFRESH_TOKEN`, `INVALID_SIGNATURE`, `STALE_TIMESTAMP` |
+| 401 | `UNAUTHORIZED` (missing token), `INVALID_TOKEN`, `TOKEN_EXPIRED`, `INVALID_REFRESH_TOKEN`, `INVALID_GOOGLE_TOKEN`, `INVALID_SIGNATURE`, `STALE_TIMESTAMP` |
 | 403 | `FORBIDDEN`, `NOT_ASSIGNED_RIDER` |
 | 404 | `ORDER_NOT_FOUND` (also returned for other people's orders, to avoid leaking existence), `OFFER_NOT_FOUND` |
 | 409 | `IDEMPOTENCY_KEY_REUSED`, `INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `PAYMENT_ALREADY_PROCESSED` |
-| 422 | `CLIENT_PRICING_DISABLED`, `AMOUNT_MISMATCH`, `ORDER_NOT_FOUND` (webhook) |
+| 422 | `RESTAURANT_NOT_FOUND`, `RESTAURANT_CLOSED`, `MENU_ITEM_NOT_FOUND`, `MENU_ITEM_UNAVAILABLE`, `OUT_OF_DELIVERY_AREA`, `CLIENT_PRICING_DISABLED`, `AMOUNT_MISMATCH`, `ORDER_NOT_FOUND` (webhook) |
 | 429 | `RATE_LIMITED` (+ `Retry-After` header and `details.retry_after_seconds`) |
 
 ## Evaluator hooks (exact)
@@ -70,6 +70,7 @@ The secret is `WEBHOOK_SECRET` (`whsec_aiopen_r2_test` for evaluation).
 | Valid, first delivery | `200 {"received":true,"event_id","order_id","payment_status":"PAID"}` |
 | Same event id again (replay) | `409 DUPLICATE_EVENT`, no side effects |
 | Different event id, order already paid | `409 PAYMENT_ALREADY_PROCESSED`, recorded, no side effects |
+| Valid, but the order was already cancelled | `200 … "payment_status":"REFUNDED"`. The payment is stored as refunded and the order stays cancelled. |
 | Bad HMAC / wrong secret / tampered body | `401 INVALID_SIGNATURE` |
 | Timestamp outside ±300 s | `401 STALE_TIMESTAMP` |
 | Header missing or malformed | `400 MISSING_SIGNATURE` / `MALFORMED_SIGNATURE` |
@@ -94,15 +95,32 @@ Full body, all fields optional except `restaurant_id`:
 ```json
 { "restaurant_id": "…",
   "items": [{ "menu_item_id": "…", "quantity": 2 }],          // or { "name", "price", "quantity" }
-  "delivery_location": { "lat": 12.98, "lng": 77.61 },          // alias: dropoff / dropoff_location / {latitude, longitude}
+  "delivery_location": { "lat": 12.98, "lng": 77.61 },
   "delivery_address": "Flat 402 …", "notes": "no onions" }
 ```
 
-Pricing: menu items are always priced server-side. Client-declared prices (`total`/`amount`
-with no items, or ad-hoc `{name, price}` lines) are accepted **only when `ENABLE_EVAL_ENDPOINTS=true`**,
-so an external evaluator can pay exactly what it ordered. Otherwise they get `422 CLIENT_PRICING_DISABLED`.
+The brief doesn't define this body, so common spellings are accepted:
 
-Defaults: if `items` is omitted, the restaurant's first menu item is used once. If
+| Part | Also accepted |
+| --- | --- |
+| Any field name | camelCase, such as `restaurantId` or `deliveryLocation` |
+| Delivery place | `dropoff`, `dropoff_location`, `drop`, `drop_location`, `delivery`, `destination`, `location`, `customer_location`, a `delivery_address` or `address` object, or flat `delivery_lat` + `delivery_lng`. Coordinates may be `latitude`/`longitude` or `lon`. |
+| Item | `item_id`, `qty`, `unit_price`; a `name` from the menu instead of an id |
+| Amount | `amount` for `total` |
+
+Coordinates under any other name get `400` instead of being ignored, because the order would
+otherwise go to the wrong address. The pickup is always the restaurant.
+
+Pricing: menu items are always priced server-side. Client-declared prices (a `total`, or
+`{name, price}` lines) are accepted **only when `ENABLE_EVAL_ENDPOINTS=true`**, so an external
+evaluator can pay exactly what it ordered. Such orders carry no delivery fee. Otherwise they get
+`422 CLIENT_PRICING_DISABLED`. In evaluation mode an unlisted item with no price takes the `total`,
+or else the price of the first menu item. Always pay the `total` from the response.
+
+Whole-number amounts are paise. If any amount in the request has decimals (`249.50`), all of them
+are read as rupees. More than two decimals gets `400`.
+
+Defaults: if `items` is omitted or empty with a `total`, that total is the price; with neither, the restaurant's first menu item is used once. If
 `delivery_location` is omitted, the customer's saved location is used. Delivery fee is ₹30
 (3000 paise), and the maximum delivery distance is 20 km.
 
@@ -135,7 +153,7 @@ Body `{"status": "ACCEPTED" | "READY" | "PICKED_UP" | "DELIVERED" | "CANCELLED",
 | ACCEPTED | that order's restaurant (or admin), only after payment succeeded |
 | READY | that order's restaurant (or admin). This triggers async dispatch. |
 | PICKED_UP, DELIVERED | the assigned rider only |
-| CANCELLED | customer from PLACED/ACCEPTED; restaurant from PLACED/ACCEPTED/READY; admin up to PICKED_UP; riders never |
+| CANCELLED | customer from PLACED/ACCEPTED; restaurant from PLACED/ACCEPTED/READY; admin up to PICKED_UP; riders never. The system cancels and refunds an order that finds no rider within `DISPATCH_GIVE_UP_MINUTES` (15), shown as `cancelled_by: "SYSTEM"`. |
 
 Repeating the current status returns 200 (no-op). Skips, backwards moves and terminal
 orders return 409.
@@ -146,7 +164,7 @@ orders return 409.
 { "lat": 12.9716, "lng": 77.5946, "heading": 90, "speed": 6.5, "accuracy": 8, "recorded_at": "2026-12-21T10:00:00Z" }
 ```
 
-Aliases are accepted: `latitude`/`longitude`, `lon`, `bearing`, `speed_mps`, and epoch
+Aliases are accepted: `latitude`/`longitude`, a nested `location`, `coords` or `position`, `lon`, `bearing`, `speed_mps`, and epoch
 `timestamp`. Response: `{"accepted":true,"applied":true,"online":true,"came_online":false,"server_time":"…"}`.
 `applied:false` means the fix was older than the stored one; liveness is still refreshed.
 
@@ -157,7 +175,7 @@ Aliases are accepted: `latitude`/`longitude`, `lon`, `bearing`, `speed_mps`, and
 | Valid, in time | `200 {"offer_id","order_id","rider_id","assignment_id","status":"ACCEPTED","assigned_at","idempotent_replay":false}` |
 | Same rider retries | `200 … "idempotent_replay": true` |
 | After `expires_at` (DB clock), whether or not the expiry job ran | `409 OFFER_EXPIRED` |
-| Order cancelled or otherwise taken | `409 ORDER_NOT_AVAILABLE` |
+| Order cancelled, otherwise taken, or taken back after the rider went silent | `409 ORDER_NOT_AVAILABLE` |
 | Someone else's offer | `404 OFFER_NOT_FOUND` |
 
 Also: `POST /api/riders/:id/offers/:offerId/reject` and `POST /api/riders/:id/availability {"online": bool}`.
@@ -173,6 +191,7 @@ curl -N http://localhost:4100/api/orders/$ORDER/track -H "Authorization: Bearer 
 | `snapshot` | First, and after every reconnect | `{order, rider_location, eta, timeline}` |
 | `payment_status`, `order_status` | Payment or status change (has `id:`) | `{order_id, status, at, …}` |
 | `rider_assigned` | Accept (has `id:`) | `{rider:{id,name,vehicle}, offer_id}` |
+| `rider_unassigned` | The rider went silent before pickup; a new search has started (has `id:`) | `{order_id, …}` |
 | `dispatch_update` | Offer sent, expired or rejected | `{offer_id, …}` (no rider identity) |
 | `rider_location` | Every applied ping of the assigned rider | `{lat, lng, heading, speed, recorded_at, server_time}` |
 | `eta_updated` | Each ping, and each stage change | `{stage, eta_minutes, eta_at, remaining_m, confidence, note, stale_location, basis}` |
@@ -194,6 +213,8 @@ or when the assigned rider has been silent longer than the offline threshold.
 { "question": "Why is my order late?", "order_id": "…" }   // order_id optional: defaults to the customer's latest active order
 ```
 
+`message` or `query` also work for `question`.
+
 ```json
 { "answer": "…", "mode": "llm" | "deterministic", "order_id": "…",
   "facts": { "status": "READY", "payment_status": "PAID", "eta_minutes": 14, … },
@@ -208,6 +229,10 @@ or when the assigned rider has been silent longer than the offline threshold.
   the refresh token in the body. `POST /api/auth/refresh` with `{"role": "CUSTOMER"}` (cookie) or
   `{"refresh_token": "…"}` returns a new pair; `POST /api/auth/logout` and `/logout-all` end sessions.
   Evaluator tokens from `/api/eval/actors` last 48 h and need no renewal.
+- Google sign-in: `GET /api/auth/options` returns `{"google_client_id": "…"}`, or `null` when it is off.
+  `POST /api/auth/google` with `{"credential": "<Google ID token>"}` answers like login: `201` when it created
+  a customer account, `200` after that. `409 PASSWORD_REQUIRED_TO_LINK` means the email already has a password
+  account: repeat the call with `"password"` to connect the two.
 - Catalogue: `GET /api/restaurants?lat&lng`, `GET /api/restaurants/:id`
 - Orders: `GET /api/orders` (scoped to the caller), `GET /api/orders/:id/timeline`
 - Payments (local mock provider, `MOCK_PAYMENTS_ENABLED`): `POST /api/payments/mock/checkout`, `POST /api/payments/mock/security-scenarios`. Both sign server-side and call the real webhook; the browser never sees the secret.

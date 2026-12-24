@@ -26,6 +26,8 @@ export function describe(e: FeedEvent): { label: string; tone: StatusDotVariant;
   switch (e.type) {
     case "order.created": return { label: "Order created", tone: "neutral" };
     case "payment.succeeded": return { label: "Payment verified", tone: "success", detail: "signed webhook" };
+    case "payment.refunded": return { label: "Payment refunded", tone: "warning", detail: "paid after the order was cancelled" };
+    case "order.unassigned": return { label: "Rider lost contact, finding another", tone: "warning" };
     case "payment.failed": return { label: "Payment failed", tone: "error" };
     case "order.status":
       if (d.status === "ACCEPTED") return { label: "Restaurant accepted", tone: "neutral" };

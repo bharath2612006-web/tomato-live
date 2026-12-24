@@ -9,9 +9,9 @@ export type ToolCall = { id: string; type: 'function'; function: { name: string;
 
 export const llmEnabled = () => config.LLM_PROVIDER === 'openai' && (!!config.LLM_API_KEY || config.LLM_BASE_URL.includes('localhost') || config.LLM_BASE_URL.includes('11434'));
 
-export async function chat(messages: ChatMessage[], tools: unknown[]) {
+export async function chat(messages: ChatMessage[], tools: unknown[], timeoutMs: number) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), config.LLM_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(`${config.LLM_BASE_URL.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',

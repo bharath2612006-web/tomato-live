@@ -3,7 +3,7 @@
 import { DropdownMenu, DropdownMenuDivider, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Text } from "@astryxdesign/core/Text";
-import { LogOut, Moon, Sun, UserRound } from "lucide-react";
+import { LogIn, LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMode } from "@/lib/mode";
 import { useNotify } from "@/lib/notify";
@@ -49,6 +49,7 @@ export function AccountMenu() {
         })}
       </DropdownMenuGroup>
       <DropdownMenuDivider />
+      <DropdownMenuItem icon={LogIn} label="Use your own account" onClick={() => router.push("/signin")} />
       <DropdownMenuItem icon={dark ? Sun : Moon} label={dark ? "Light mode" : "Dark mode"} onClick={() => setMode(dark ? "light" : "dark")} />
       {signedIn.length > 0 && <DropdownMenuDivider />}
       {signedIn.length > 0 && (

@@ -7,7 +7,7 @@ import { doc, idParams, parse } from '../../lib/http';
 import { actorOf, authenticate, requireRole } from '../auth/auth';
 import { assertCanView } from '../orders/service';
 import { loadOrder } from '../orders/serialize';
-import { getHub } from './hub';
+import { listen } from './hub';
 import { openSse } from './sse';
 import { CH, orderStreamKey, type Wire } from './live';
 import { trackingSnapshot } from './snapshot';
@@ -21,7 +21,8 @@ export async function trackingRoutes(app: FastifyInstance) {
     preHandler: authenticate,
     schema: doc({
       tags: ['Tracking'], summary: 'Live order tracking (Server-Sent Events)', params: idParams,
-      description: 'Authenticate with `Authorization: Bearer <token>` (browsers use fetch-based SSE). Events: `snapshot`, `order_status`, `rider_assigned`, `rider_location`, `eta_updated`, `order_delivered`, `order_cancelled`, `heartbeat`. Status events carry `id:`; reconnect with `Last-Event-ID` to replay missed status events (snapshot is always re-sent). The stream ends after delivery/cancellation.',
+      description: 'Authenticate with `Authorization: Bearer <token>` (browsers use fetch-based SSE). Events: `snapshot`, `order_status`, `rider_assigned`, `rider_unassigned`, `rider_location`, `eta_updated`, `order_delivered`, `order_cancelled`, `heartbeat`. Status events carry `id:`; reconnect with `Last-Event-ID` to replay missed status events (snapshot is always re-sent). The stream ends after delivery/cancellation.',
+      response: { 200: { description: 'A `text/event-stream` that stays open' } },
     }),
   }, async (req, reply) => {
     const { id } = parse(idParams, req.params);
@@ -38,11 +39,11 @@ export async function trackingRoutes(app: FastifyInstance) {
       if (TERMINAL.has(w.event)) { finished = true; setTimeout(sse.close, 500); }
     };
     // Subscribe BEFORE reading the snapshot so nothing falls in the gap.
-    const unsub = await getHub().subscribe(CH.order(id), (msg) => {
+    const listening = await listen(sse, CH.order(id), (msg) => {
       const w = JSON.parse(msg) as Wire;
       if (ready) deliver(w); else buffer.push(w);
     });
-    sse.onClose(() => { unsub(); });
+    if (!listening) return;
 
     try {
       const snap = await trackingSnapshot(id);
@@ -78,9 +79,7 @@ export async function trackingRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     const a = actorOf(req);
     const sse = openSse(req, reply, 'user');
-    const unsub = await getHub().subscribe(CH.user(a.id), (msg) => { const w = JSON.parse(msg) as Wire; sse.send(w.event, w.data, w.id); });
-    sse.onClose(() => { unsub(); });
-    sse.send('ready', { actor: a });
+    if (await listen(sse, CH.user(a.id), (msg) => { const w = JSON.parse(msg) as Wire; sse.send(w.event, w.data, w.id); })) sse.send('ready', { actor: a });
   });
 
   app.get('/api/ops/stream', {
@@ -90,9 +89,6 @@ export async function trackingRoutes(app: FastifyInstance) {
     const withLoc = (req.query as any)?.locations !== 'false';
     const sse = openSse(req, reply, 'ops');
     const fwd = (msg: string) => { const w = JSON.parse(msg) as Wire; sse.send(w.event, w.data, w.id); };
-    const u1 = await getHub().subscribe(CH.ops, fwd);
-    const u2 = withLoc ? await getHub().subscribe(CH.opsLoc, fwd) : async () => undefined;
-    sse.onClose(() => { u1(); u2(); });
-    sse.send('ready', { at: new Date().toISOString() });
+    if (await listen(sse, CH.ops, fwd) && (!withLoc || await listen(sse, CH.opsLoc, fwd))) sse.send('ready', { at: new Date().toISOString() });
   });
 }

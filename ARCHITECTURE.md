@@ -59,6 +59,9 @@ flowchart TB
 4. The rider accepts, and the reserved slot becomes an assignment. If the offer is rejected or
    expires, the slot is released and the next nearest rider gets an offer.
 5. If no rider is available, the order stays READY and is retried after 2 s, 4 s, 8 s and so on, up to 20 s.
+   After 15 minutes it is cancelled and refunded.
+6. If a rider accepts and then sends no location for 3 minutes before pickup, the order is taken
+   back and offered to the next rider.
 
 Because the event commits together with the status, a crash can delay a dispatch but not lose it.
 Events can be delivered more than once, so every consumer is safe to repeat.
@@ -93,6 +96,7 @@ erDiagram
     int total
     uuid rider_id FK
     timestamptz next_dispatch_at
+    timestamptz waiting_since
   }
   riders {
     uuid id PK
@@ -168,9 +172,11 @@ checks that the order belongs to the signed-in customer.
 `get_rider_location`, `get_dispatch_history`, `get_delivery_eta`, `get_delay_reason`,
 `get_order_timeline`, `get_cancellation_eligibility`
 
-An answer whose status, payment or ETA disagrees with the tool results is discarded. A rule-based
-answer built from the same tools replaces it, and is labelled as such. The same happens when no
-model is configured or the provider fails.
+[`grounding.ts`](apps/server/src/modules/support/grounding.ts) checks each sentence for claims about
+status, payment, refunds, rider, distance, time and causes such as traffic. If one disagrees with the
+tool results, or no tool reported it, the answer is discarded. A rule-based answer built from the same
+tools replaces it, and is labelled as such. The same happens when no model is configured, the provider
+fails, or the answer takes longer than 12 seconds.
 
 ## Trade-offs
 
@@ -189,6 +195,7 @@ model is configured or the provider fails.
 
 ## Known limits
 
+- The support checks look for known kinds of claims in English. An unusual wording can still slip through.
 - Several API and worker copies were tested on one machine only, not on separate machines.
 - Travel times assume an average of 22 km/h. There is no live traffic data.
 - One worker relays outbox events at a time. Another takes over if it stops, but going faster would

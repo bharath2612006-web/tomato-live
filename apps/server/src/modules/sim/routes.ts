@@ -9,7 +9,7 @@ import { doc, parse } from '../../lib/http';
 import { bullConnection, QUEUE } from '../../lib/queues';
 import { config } from '../../config';
 import { actorOf, authenticate, requireRole } from '../auth/auth';
-import { getHub } from '../tracking/hub';
+import { listen } from '../tracking/hub';
 import { openSse } from '../tracking/sse';
 import { CH } from '../tracking/live';
 import { DEFAULTS, PRESETS } from '../../../../../scripts/simulator/core';
@@ -65,7 +65,7 @@ export async function simRoutes(app: FastifyInstance) {
     return { runs, active: await redis.get('sim:active') };
   });
 
-  app.get('/api/sim/runs/:id', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Run status and live metrics' }) }, async (req) => {
+  app.get('/api/sim/runs/:id', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Run status and live metrics', params: RunParams }) }, async (req) => {
     const { id } = parse(RunParams, req.params);
     const raw = await redis.get(`sim:run:${id}`);
     if (!raw) throw notFound('Simulation run');
@@ -74,7 +74,7 @@ export async function simRoutes(app: FastifyInstance) {
     return run;
   });
 
-  app.get('/api/sim/runs/:id/report', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Download the final report (JSON)' }) }, async (req, reply) => {
+  app.get('/api/sim/runs/:id/report', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Download the final report (JSON)', params: RunParams }) }, async (req, reply) => {
     const { id } = parse(RunParams, req.params);
     const raw = await redis.get(`sim:run:${id}`);
     if (!raw) throw notFound('Simulation run');
@@ -90,11 +90,10 @@ export async function simRoutes(app: FastifyInstance) {
     return { id, action };
   });
 
-  app.get('/api/sim/runs/:id/stream', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Live run metrics (SSE)' }) }, async (req, reply) => {
+  app.get('/api/sim/runs/:id/stream', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Live run metrics (SSE)', params: RunParams }) }, async (req, reply) => {
     const { id } = parse(RunParams, req.params);
     const sse = openSse(req, reply, 'sim');
-    const unsub = await getHub().subscribe(CH.sim(id), (msg) => { const w = JSON.parse(msg); sse.send(w.event, w.data); });
-    sse.onClose(() => { unsub(); });
+    if (!await listen(sse, CH.sim(id), (msg) => { const w = JSON.parse(msg); sse.send(w.event, w.data); })) return;
     const raw = await redis.get(`sim:run:${id}`);
     if (raw) { const r = JSON.parse(raw); delete r.report; sse.send('run', r); }
   });

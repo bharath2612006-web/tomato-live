@@ -8,6 +8,14 @@
   production** with the dev default.
 - Passwords are hashed with **argon2id** (`@node-rs/argon2`). Login runs a dummy hash for
   unknown emails, so timing doesn't reveal which accounts exist.
+- **Google sign-in** (`modules/auth/google.ts`, optional). The API accepts an ID token only if it is signed
+  by Google's current keys, issued for our client ID, not expired, and its email is verified.
+  - The account is tied to Google's permanent `sub`, not to the email address, which can change.
+  - New people always become customers. Google can never create a restaurant, rider or admin.
+  - An email that already has an account is connected only with that account's password. Registration does
+    not prove that someone owns an address, so without this step an attacker could register a victim's email
+    first and keep a password to the account the victim later opens with Google.
+  - If Google can't be reached, the answer is `503 GOOGLE_UNAVAILABLE`. Password login doesn't depend on it.
 - **Refresh sessions** (`modules/auth/sessions.ts`). Login also starts a session with a random
   256-bit refresh token. Only its SHA-256 hash is stored.
   - Each refresh token works once and is replaced at every renewal. It lapses after 7 idle
@@ -45,7 +53,7 @@
 - The amount must equal `orders.total` (integer paise).
 - Every rejection is logged to `payment_rejections` (reason, event id, IP; never the
   secret) and shown on the System page. Pino redacts `x-signature`, `authorization`,
-  `password*`, `*.token` and `*.secret`.
+  `password*`, `*.token`, `*.credential` and `*.secret`.
 - The local mock provider signs server-side, and the browser never receives the secret.
 
 ## Input validation and errors
@@ -75,7 +83,7 @@ riders behind one evaluator IP are never throttled as a single client.
 
 | Bucket | Limit | Key |
 | --- | --- | --- |
-| auth (login/register) | 30/min | IP |
+| auth (login/register/Google) | 30/min | IP |
 | refresh | 120/min | IP |
 | order create | 600/min (one evaluator customer can create 300 in 2 min) | actor |
 | rider location | 90/min (normal is 12/min) | actor |
@@ -111,4 +119,6 @@ Therefore an evaluation deployment must:
   use it until it expires. The refresh token stays out of reach.
 - Demo accounts share one documented password and are meant only for local and
   evaluation deployments with isolated data.
+- Registering with a password doesn't verify the email address. Google sign-in does.
+- An ID token isn't bound to one page load (no nonce), so a stolen one works until it expires, about an hour.
 - There's no per-user audit log of admin reads, only of state changes.

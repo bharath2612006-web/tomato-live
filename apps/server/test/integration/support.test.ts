@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
  * tries to read another customer's order, and one that fails.
  */
 let server: Server;
-let behaviour: 'good' | 'hallucinate' | 'inject' | 'fail' | 'no_tools' = 'good';
+let behaviour: 'good' | 'hallucinate' | 'inject' | 'fail' | 'no_tools' | 'endless' | 'delay' = 'good';
 let foreignOrderId = '';
 const seen: any[] = [];
 
@@ -22,6 +22,13 @@ beforeAll(async () => {
       const toolMsgs = r.messages.filter((m: any) => m.role === 'tool');
       const reply = (message: any) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ choices: [{ message }] })); };
       if (behaviour === 'fail') { res.statusCode = 503; return res.end('{}'); }
+      if (behaviour === 'endless') { // keeps asking for tools, 400 ms per round
+        return setTimeout(() => reply({ content: null, tool_calls: [{ id: `c${toolMsgs.length}`, type: 'function', function: { name: 'get_order_status', arguments: '{}' } }] }), 400);
+      }
+      if (behaviour === 'delay') {
+        if (!toolMsgs.length) return reply({ content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_delay_reason', arguments: '{}' } }] });
+        return reply({ content: `Here is what I found: ${JSON.parse(toolMsgs[0].content).evidence[0]}` });
+      }
       if (behaviour === 'no_tools') return reply({ content: 'Your order has been delivered.' });
       if (!toolMsgs.length) {
         const args = behaviour === 'inject' ? JSON.stringify({ order_id: foreignOrderId }) : '{}';
@@ -91,6 +98,37 @@ describe('AI support with tool calling', () => {
     behaviour = 'no_tools';
     const r2 = await api('POST', '/api/support/ask', { token: a.customers[0]!.token, body: { question: 'Where is my order?' } });
     expect(r2.body).toMatchObject({ mode: 'deterministic', fallback_reason: expect.stringMatching(/without calling any tool/) });
+  });
+
+  it('stops waiting for a slow model after a total time limit, not per round', async () => {
+    const { api, actors, placeOrder, uniqueCenter } = await import('../helpers');
+    const { config } = await import('../../src/config');
+    const a = await actors({ near: uniqueCenter() });
+    await placeOrder(a.customers[0]!.token, a.restaurants[0]!.id);
+    behaviour = 'endless';
+    const saved = config.LLM_TIMEOUT_MS;
+    (config as { LLM_TIMEOUT_MS: number }).LLM_TIMEOUT_MS = 600;
+    try {
+      const t = Date.now();
+      const r = await api('POST', '/api/support/ask', { token: a.customers[0]!.token, body: { question: 'Where is my order?' } });
+      expect(Date.now() - t).toBeLessThan(1200); // five rounds would take 2 s
+      expect(r.body).toMatchObject({ mode: 'deterministic', facts: { status: 'PLACED' }, fallback_reason: expect.stringMatching(/took too long/) });
+    } finally {
+      (config as { LLM_TIMEOUT_MS: number }).LLM_TIMEOUT_MS = saved;
+    }
+  });
+
+  it('lets the model repeat the evidence for a real delay', async () => {
+    const { api, actors, readyOrder, uniqueCenter } = await import('../helpers');
+    const { pool } = await import('../../src/db/pool');
+    const a = await actors({ near: uniqueCenter() });
+    const o = await readyOrder(a.customers[0]!, a.restaurants[0]!);
+    await pool.query(`update orders set ready_at = now() - interval '8 minutes' where id=$1`, [o.id]);
+    await pool.query(`insert into dispatch_events(order_id, type) values ($1, 'no_rider'), ($1, 'no_rider')`, [o.id]);
+    behaviour = 'delay';
+    const r = await api('POST', '/api/support/ask', { token: a.customers[0]!.token, body: { question: 'Why is it late?' } });
+    expect(r.body).toMatchObject({ mode: 'llm', facts: { delay_category: 'NO_RIDERS_AVAILABLE' } });
+    expect(r.body.answer).toMatch(/8\.\d min ago/);
   });
 
   it('deterministic answers cover payment, rider, cancellation and delay questions from real data', async () => {

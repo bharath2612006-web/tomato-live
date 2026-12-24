@@ -32,17 +32,18 @@ faster than real riders would. Raw output: [`reports/sim-eval-final.txt`](report
 
 ## Feature status
 
-Checked on 2026-12-23: 115 of 115 server tests and 8 of 8 browser tests pass.
+Checked on 2026-12-24: 218 of 218 server tests and 10 of 10 browser tests pass.
 
 | Requirement | Status | Checked by |
 | --- | --- | --- |
 | M1 Sign-in, roles, validation, one error format | ✅ Working | `security.test.ts`, `sessions.test.ts` |
+| Extra: Google sign-in and sign-up for customers | 🟡 Built and tested with a stand-in that signs tokens the way Google does. Not yet tried with a real Google account. | `google.test.ts`, `google.spec.ts` |
 | M2 Order states, idempotent creation | ✅ Working | `state-machine.test.ts`, `lifecycle.test.ts`, 100 parallel creates in `races.test.ts` |
 | M3 Rider locations, offline after 60 s | ✅ Working | `lifecycle.test.ts`, `overload.test.ts` |
-| M4 Dispatch, 30 s offers, no double assignment | ✅ Working | `races.test.ts`, `pnpm simulate:eval` |
-| M5 Live tracking and ETA | ✅ Working | `tracking.test.ts`, `routing.test.ts`, `order-lifecycle.spec.ts` |
+| M4 Dispatch, 30 s offers, no double assignment | ✅ Working | `races.test.ts`, `recovery.test.ts`, `pnpm simulate:eval` |
+| M5 Live tracking and ETA | ✅ Working | `tracking.test.ts`, `hub.test.ts`, `routing.test.ts`, `order-lifecycle.spec.ts` |
 | M6 Signed payment webhook | ✅ Working | `signature.test.ts`, `security.test.ts`, `races.test.ts` |
-| M7 AI support and delay reasons | 🟡 Working with rule-based answers. The model path is tested only against a mock server, not a real model. | `support.test.ts`, `delays.test.ts` |
+| M7 AI support and delay reasons | 🟡 Working with rule-based answers. The model path is tested only against a mock server, not a real model. | `support.test.ts`, `grounding.test.ts`, `delays.test.ts` |
 | G1 Tests for dispatch races | ✅ Working | `races.test.ts` (14 tests) |
 | G2 Simulator: 200 orders, 100 moving riders | ✅ Working | `pnpm simulate` |
 | Bonus: two orders on one route | ✅ Working | `planning.test.ts`, `races.test.ts` |
@@ -154,10 +155,11 @@ The path to larger scale is in [`docs/scalability.md`](docs/scalability.md).
 
 **Payments.** HMAC-SHA256 over the exact raw bytes, constant-time compare, ±5 min
 timestamp window. The event id is claimed in the same transaction as the side effects, so
-a replay gets 409 with no effect, and an amount mismatch doesn't burn the event id.
+a replay gets 409 with no effect, and an amount mismatch doesn't burn the event id. A payment
+that arrives after the order was cancelled is recorded as refunded.
 
 **Tracking and ETA.** Events: `snapshot`, `order_status`, `rider_assigned`, `rider_location`,
-`eta_updated`, `order_delivered`, `heartbeat`. The ETA is stage-aware (prep, finding a rider,
+`rider_unassigned`, `eta_updated`, `order_delivered`, `heartbeat`. The ETA is stage-aware (prep, finding a rider,
 to the restaurant, to the customer, batched stops), smoothed, based on the road route when
 OSRM is running (`basis: road_route`) or a labelled estimate (`estimated_road_distance`), and returns **no number** when
 it would be a guess (before kitchen acceptance, or when the rider has been silent for more
@@ -165,13 +167,17 @@ than 60 s).
 
 **Sign-in.** 15-minute access tokens, renewed silently with a rotating refresh token in an
 HttpOnly cookie. A replayed refresh token ends the whole session.
+Customers can also use Google: the API verifies the ID token against Google's public keys, and the first
+sign-in creates the account. An email that already has a password account is connected only after that password
+is entered once. Off until `GOOGLE_CLIENT_ID` is set ([setup](docs/deployment.md#google-sign-in-optional)).
 
 **Several instances.** The API and worker run as many copies as you like. One worker relays
 events at a time, and another takes over when it dies. Tested on one machine with two of
 each, including killing one of each mid-run ([results](docs/performance-results.md#several-instances-on-one-machine)).
 
 **AI support.** The model only sees results from 10 read-only tools, each of which enforces
-ownership with the server-side identity. Answers are validated against the tool facts.
+ownership with the server-side identity. Each sentence of an answer is checked against the
+tool results: status, payment, rider, distance, time and cause. One answer may take 12 seconds in total.
 Failures fall back to a deterministic composer over the same tools, clearly labelled.
 
 **Bonus features.**
@@ -296,6 +302,7 @@ repository.
 | 21 Dec | Claude Opus 5.5 | Backend, worker, tests, simulator, first web app, backend audit, first interface review |
 | 22 Dec | Claude Opus 5.5 | Simulator and kitchen fixes, updated screenshots |
 | 23 Dec | Claude Opus 5.6 | Road routes, refresh sessions, overload handling, several instances, new interface, `ARCHITECTURE.md` and this log |
+| 24 Dec | Claude Opus 5.6 | Stricter support checks, giving up on and reassigning stuck orders, more order formats, late-payment refunds, complete API errors in `/docs`, Google sign-in |
 
 **Other tools:** Watermelon UI (first interface, since replaced) and the Astryx plugin (current interface).
 
@@ -312,9 +319,16 @@ checks and reviews found, now fixed:
 - PostgreSQL `NOTIFY` made commits wait for each other under load, so a Redis message replaced it.
 - Simulated riders accepted real orders and then disappeared.
 - Dragging a kitchen ticket by its button also pressed the button.
+- The support checks let through a wrong "the kitchen is preparing it" and invented causes such as traffic.
+- Orders that never found a rider were retried forever, and a rider who vanished after accepting kept the order.
+- A delivery place sent under an unexpected name was silently ignored.
+- Tracking streams opened in the first moments after the API started could stay silent.
 
 ## Known limitations
 
+- Refunds are only recorded, because the payment provider is a mock.
+- After pickup, an order stays with a rider who goes silent. Operations sees it as a delay and has to act.
+- The support checks look for known kinds of claims in English. An unusual wording can still slip through.
 - Road routes need the optional OSRM service. When it is off or slow (400 ms limit), distances
   fall back to straight line × 1.5, and the app labels them as estimates. The measured
   median ratio on the Bengaluru extract is 1.54.

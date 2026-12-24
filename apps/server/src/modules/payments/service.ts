@@ -75,11 +75,19 @@ export async function handleWebhook(raw: Buffer | undefined, parsed: unknown, si
       if (e.data.amount !== o.total) {
         throw new AppError(422, 'AMOUNT_MISMATCH', 'Payment amount does not match the order total.', { expected: o.total, received: e.data.amount });
       }
-      if (o.status === 'CANCELLED') throw new AppError(409, 'ORDER_CANCELLED', 'Order was cancelled; payment not applied.');
       if (o.payment_status === 'PAID' || o.payment_status === 'REFUNDED') {
         // A *different* event id for an already-paid order: record it, no side effects.
         await tx.query(`update payment_events set outcome='IGNORED_ALREADY_PAID' where id=$1`, [e.id]);
         return { status: 409, body: null, code: 'PAYMENT_ALREADY_PROCESSED' } as const;
+      }
+      if (o.status === 'CANCELLED') {
+        // The customer cancelled while paying. The money has moved, so refusing the event would lose
+        // track of it: record the payment as refunded and leave the order cancelled.
+        await tx.query(`insert into payments(order_id, provider_event_id, amount, status) values ($1,$2,$3,'REFUNDED')`, [o.id, e.id, e.data.amount]);
+        await tx.query(`update orders set payment_status='REFUNDED', paid_at=clock_timestamp(), updated_at=clock_timestamp() where id=$1`, [o.id]);
+        await tx.query(`update payment_events set outcome='REFUNDED_ORDER_CANCELLED' where id=$1`, [e.id]);
+        await emit(tx, { type: 'payment.refunded', order_id: o.id, customer_id: o.customer_id, restaurant_id: o.restaurant_id, data: { amount: e.data.amount, event_id: e.id, reason: 'order_cancelled' } });
+        return { status: 200, body: { received: true, event_id: e.id, order_id: o.id, payment_status: 'REFUNDED' } };
       }
       await tx.query(`insert into payments(order_id, provider_event_id, amount, status) values ($1,$2,$3,'SUCCEEDED')`, [o.id, e.id, e.data.amount]);
       await tx.query(`update orders set payment_status='PAID', paid_at=clock_timestamp(), updated_at=clock_timestamp() where id=$1`, [o.id]);
@@ -91,7 +99,7 @@ export async function handleWebhook(raw: Buffer | undefined, parsed: unknown, si
       webhookResults.inc({ outcome: 'ALREADY_PAID' });
       throw new AppError(409, res.code, 'Order is already paid; this event had no effect.', { event_id: e.id });
     }
-    webhookResults.inc({ outcome: 'APPLIED' });
+    webhookResults.inc({ outcome: res.body?.payment_status === 'REFUNDED' ? 'REFUNDED' : 'APPLIED' });
     return res;
   } catch (err) {
     if (err instanceof AppError && err.code !== 'PAYMENT_ALREADY_PROCESSED') await reject(err.code, ip, e.id);

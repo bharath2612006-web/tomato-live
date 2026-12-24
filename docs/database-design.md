@@ -34,6 +34,7 @@ erDiagram
     text role
     citext email UK
     text password_hash
+    text google_sub UK
     text tag
   }
   riders {
@@ -60,6 +61,7 @@ erDiagram
     uuid rider_id
     text zone
     timestamptz next_dispatch_at
+    timestamptz waiting_since
   }
   dispatch_offers {
     uuid id PK
@@ -134,6 +136,8 @@ The retention job runs in the worker every 10 minutes (`src/worker/main.ts`).
 | `idempotency_keys PK (customer_id, operation, key)` | Idempotency scoped per customer and operation |
 | `offers_expiry_after_create`, `offers_responded_when_final`, `assignments_released_when_final` | State and timestamps stay coherent |
 
+`users.google_sub` (migration 005) is Google's permanent id for a person. Being unique, it also makes
+simultaneous first sign-ins create one account.
 `auth_sessions` and `refresh_tokens` (migration 003) hold login sessions; `rider_routes.geometry`
 and `basis` (migration 002) hold the planned road path and how it was measured.
 

@@ -9,37 +9,8 @@ import type { Actor } from '../auth/auth';
 import { checkTransition, timestampColumn, type OrderStatus, ORDER_STATUSES } from './state-machine';
 import { loadOrder } from './serialize';
 import { closePendingOffers, releaseAssignment } from '../dispatch/capacity';
-
-const LatLng = z.object({
-  lat: z.coerce.number().min(-90).max(90),
-  lng: z.coerce.number().min(-180).max(180),
-});
-const loc = z.preprocess((v: any) => (v && typeof v === 'object' && 'latitude' in v ? { lat: v.latitude, lng: v.longitude ?? v.lon } : v), LatLng);
-
-const Item = z.preprocess(
-  (v: any) => (v && typeof v === 'object' ? { ...v, menu_item_id: v.menu_item_id ?? v.item_id, quantity: v.quantity ?? v.qty ?? 1, price: v.price ?? v.unit_price } : v),
-  z.object({
-    menu_item_id: z.uuid().optional(),
-    name: z.string().min(1).max(120).optional(),
-    price: z.coerce.number().int().positive().max(10_000_000).optional(),
-    quantity: z.coerce.number().int().min(1).max(50),
-  }).refine((i) => i.menu_item_id || (i.name && i.price), { message: 'each item needs menu_item_id, or name and price' }),
-);
-
-export const CreateOrderBody = z.preprocess(
-  (v: any) => (v && typeof v === 'object'
-    ? { ...v, delivery_location: v.delivery_location ?? v.dropoff ?? v.dropoff_location ?? v.delivery, total: v.total ?? v.amount }
-    : v),
-  z.object({
-    restaurant_id: z.uuid(),
-    items: z.array(Item).min(1).max(30).optional(),
-    delivery_location: loc.optional(),
-    delivery_address: z.string().max(300).optional(),
-    notes: z.string().max(500).optional(),
-    total: z.coerce.number().int().positive().max(10_000_000).optional(),
-  }),
-);
-export type CreateOrderInput = z.infer<typeof CreateOrderBody>;
+import type { CreateOrderInput } from './body';
+export { CreateOrderBody } from './body';
 
 const DELIVERY_FEE = 3000;          // ₹30.00 in paise
 const MAX_DELIVERY_DISTANCE_M = 20_000;
@@ -96,6 +67,53 @@ export async function createOrder(customerId: string, body: CreateOrderInput, id
   });
 }
 
+type Line = { menu_item_id: string | null; name: string; unit_price: number; quantity: number };
+
+/**
+ * Menu items are always priced server-side. Client-declared prices (a `total`, or `{name, price}`
+ * lines) exist only so an external evaluator can pay exactly what it ordered, hence no delivery fee
+ * on top; they are refused unless eval mode is on.
+ */
+async function priceItems(tx: Tx, restaurantId: string, body: CreateOrderInput): Promise<{ lines: Line[]; deliveryFee: number }> {
+  const items = body.items ?? [];
+  const ids = items.flatMap((i) => i.menu_item_id ?? []);
+  const names = items.filter((i) => !i.menu_item_id).map((i) => i.name!.toLowerCase());
+  const menu = items.length
+    ? (await tx.query(`select id, name, price, available from menu_items where restaurant_id=$1 and (id = any($2::uuid[]) or lower(name) = any($3::text[])) order by sort_order`, [restaurantId, ids, names])).rows
+    : [];
+  const found = items.map((i) => (i.menu_item_id
+    ? menu.find((m) => m.id === i.menu_item_id)
+    : i.price == null ? menu.find((m) => m.name.toLowerCase() === i.name!.toLowerCase()) : undefined));
+
+  const unpriced = items.filter((i, n) => !i.menu_item_id && i.price == null && !found[n]);
+  const totalOnly = body.total != null && (!items.length || unpriced.length > 0);
+  if ((totalOnly || items.some((i) => !i.menu_item_id && i.price != null)) && !config.ENABLE_EVAL_ENDPOINTS) {
+    throw new AppError(422, 'CLIENT_PRICING_DISABLED', 'Prices come from the restaurant menu; order by menu_item_id.');
+  }
+  if (totalOnly) {
+    // One open-amount line; the total is exactly what was requested.
+    const name = items.map((i, n) => `${i.quantity} x ${i.name ?? found[n]?.name ?? i.menu_item_id}`).join(', ') || 'Quick order';
+    return { lines: [{ menu_item_id: null, name, unit_price: body.total!, quantity: 1 }], deliveryFee: 0 };
+  }
+  if (unpriced.length && !config.ENABLE_EVAL_ENDPOINTS) {
+    throw new AppError(422, 'MENU_ITEM_NOT_FOUND', `Not on this restaurant's menu: ${unpriced.map((i) => i.name).join(', ')}.`);
+  }
+  // The brief leaves items undefined, so no items, or (in eval mode) an unlisted one without a price, uses the first menu item's price.
+  const first = !items.length || unpriced.length
+    ? await one(`select id, name, price from menu_items where restaurant_id=$1 and available order by sort_order, name limit 1`, [restaurantId], tx)
+    : undefined;
+  if (!first && (!items.length || unpriced.length)) throw badRequest('ITEMS_REQUIRED', 'Provide priced items for this order.');
+  if (!items.length) return { lines: [{ menu_item_id: first.id, name: first.name, unit_price: first.price, quantity: 1 }], deliveryFee: DELIVERY_FEE };
+  const lines = items.map((i, n): Line => {
+    const m = found[n];
+    if (m && !m.available) throw new AppError(422, 'MENU_ITEM_UNAVAILABLE', `${m.name} is currently unavailable.`);
+    if (m) return { menu_item_id: m.id, name: m.name, unit_price: m.price, quantity: i.quantity };
+    if (i.menu_item_id) throw new AppError(422, 'MENU_ITEM_NOT_FOUND', `Menu item ${i.menu_item_id} does not belong to this restaurant.`);
+    return { menu_item_id: null, name: i.name!, unit_price: i.price ?? first.price, quantity: i.quantity };
+  });
+  return { lines, deliveryFee: items.every((i) => !i.menu_item_id && i.price != null) ? 0 : DELIVERY_FEE };
+}
+
 async function insertOrder(tx: Tx, customerId: string, body: CreateOrderInput) {
   const rest = await one(
     `select id, name, is_open, ST_Y(location::geometry) lat, ST_X(location::geometry) lng from restaurants where id=$1`,
@@ -111,41 +129,7 @@ async function insertOrder(tx: Tx, customerId: string, body: CreateOrderInput) {
   const dist = haversine({ lat: rest.lat, lng: rest.lng }, drop);
   if (dist > MAX_DELIVERY_DISTANCE_M) throw new AppError(422, 'OUT_OF_DELIVERY_AREA', `Delivery location is ${(dist / 1000).toFixed(1)} km away; maximum is ${MAX_DELIVERY_DISTANCE_M / 1000} km.`);
 
-  // Resolve line items. Menu items are always priced server-side. Client-declared prices
-  // (a quick-order `total`/`amount`, or ad-hoc `{name, price}` lines) exist only so an
-  // external evaluator can pay exactly what it ordered; they are refused unless eval mode is on.
-  const clientPriced = (!body.items?.length && body.total != null) || (body.items ?? []).some((i) => !i.menu_item_id);
-  if (clientPriced && !config.ENABLE_EVAL_ENDPOINTS) {
-    throw new AppError(422, 'CLIENT_PRICING_DISABLED', 'Prices come from the restaurant menu; order by menu_item_id.');
-  }
-  type Line = { menu_item_id: string | null; name: string; unit_price: number; quantity: number };
-  let lines: Line[] = [];
-  let deliveryFee = DELIVERY_FEE;
-  if (body.items?.length) {
-    const ids = body.items.filter((i) => i.menu_item_id).map((i) => i.menu_item_id!);
-    const menu = ids.length
-      ? (await tx.query(`select id, name, price, available from menu_items where restaurant_id=$1 and id = any($2::uuid[])`, [rest.id, ids])).rows
-      : [];
-    const byId = new Map(menu.map((m) => [m.id, m]));
-    for (const i of body.items) {
-      if (i.menu_item_id) {
-        const m = byId.get(i.menu_item_id);
-        if (!m) throw new AppError(422, 'MENU_ITEM_NOT_FOUND', `Menu item ${i.menu_item_id} does not belong to this restaurant.`);
-        if (!m.available) throw new AppError(422, 'MENU_ITEM_UNAVAILABLE', `${m.name} is currently unavailable.`);
-        lines.push({ menu_item_id: m.id, name: m.name, unit_price: m.price, quantity: i.quantity });
-      } else {
-        lines.push({ menu_item_id: null, name: i.name!, unit_price: i.price!, quantity: i.quantity });
-      }
-    }
-  } else if (body.total) {
-    // Quick order: a single open-amount line; total is exactly what was requested.
-    lines = [{ menu_item_id: null, name: 'Quick order', unit_price: body.total, quantity: 1 }];
-    deliveryFee = 0;
-  } else {
-    const first = await one(`select id, name, price from menu_items where restaurant_id=$1 and available order by sort_order, name limit 1`, [rest.id], tx);
-    if (!first) throw badRequest('ITEMS_REQUIRED', 'Provide items for this order.');
-    lines = [{ menu_item_id: first.id, name: first.name, unit_price: first.price, quantity: 1 }];
-  }
+  const { lines, deliveryFee } = await priceItems(tx, rest.id, body);
   const subtotal = lines.reduce((s, l) => s + l.unit_price * l.quantity, 0);
   const total = subtotal + deliveryFee;
 
@@ -186,6 +170,42 @@ export const StatusBody = z.preprocess(
   z.object({ status: z.enum(ORDER_STATUSES), reason: z.string().max(300).optional() }),
 );
 
+type LockedOrder = { id: string; status: OrderStatus; payment_status: string; customer_id: string; restaurant_id: string; rider_id: string | null };
+/** SYSTEM is the worker ending an order nobody can deliver; it is never a login. */
+type By = { role: Actor['role'] | 'SYSTEM'; id: string | null };
+
+/** Writes an already-checked transition and everything that belongs to it. The caller holds the order row lock. */
+export async function applyTransition(tx: Tx, o: LockedOrder, to: OrderStatus, by: By, reason?: string) {
+  const col = timestampColumn[to];
+  const sets = [`status = $2`, `updated_at = clock_timestamp()`];
+  if (col) sets.push(`${col} = clock_timestamp()`);
+  if (to === 'READY') sets.push(`next_dispatch_at = clock_timestamp()`, `waiting_since = clock_timestamp()`, `dispatch_attempts = 0`);
+  if (to === 'CANCELLED') sets.push(`cancel_reason = $3`, `cancelled_by = $4`, `next_dispatch_at = null`);
+  await tx.query(`update orders set ${sets.join(', ')} where id = $1`, to === 'CANCELLED' ? [o.id, to, reason ?? null, by.role] : [o.id, to]);
+  await tx.query(
+    `insert into order_status_history(order_id, from_status, to_status, actor_role, actor_id, reason) values ($1,$2,$3,$4,$5,$6)`,
+    [o.id, o.status, to, by.role, by.id, reason ?? null],
+  );
+
+  if (to === 'DELIVERED') await releaseAssignment(tx, o.id, 'COMPLETED');
+  if (to === 'CANCELLED') {
+    const closed = await closePendingOffers(tx, o.id, 'CANCELLED');
+    for (const c of closed) await emit(tx, { type: 'offer.cancelled', order_id: o.id, rider_id: c.rider_id, data: { offer_id: c.id } });
+    await releaseAssignment(tx, o.id, 'CANCELLED');
+    if (o.payment_status === 'PAID') {
+      await tx.query(`update orders set payment_status='REFUNDED' where id=$1`, [o.id]);
+      await tx.query(`update payments set status='REFUNDED' where order_id=$1`, [o.id]);
+    }
+  }
+  if (by.role === 'ADMIN') await audit(tx, { actorId: by.id, actorRole: by.role, action: `order.${to.toLowerCase()}`, entity: 'order', entityId: o.id, details: { from: o.status, reason } });
+
+  await emit(tx, {
+    type: to === 'READY' ? 'order.ready' : to === 'DELIVERED' ? 'order.delivered' : to === 'CANCELLED' ? 'order.cancelled' : 'order.status',
+    order_id: o.id, customer_id: o.customer_id, restaurant_id: o.restaurant_id, rider_id: o.rider_id ?? undefined,
+    data: { from: o.status, status: to, by: by.role, reason },
+  });
+}
+
 export async function transitionOrder(actor: Actor, orderId: string, to: OrderStatus, reason?: string) {
   await assertCanView(actor, orderId);
   return withTx(async (tx) => {
@@ -195,34 +215,7 @@ export async function transitionOrder(actor: Actor, orderId: string, to: OrderSt
     if (!verdict.ok) throw new AppError(verdict.http, verdict.code, verdict.message, { from: o.status, to });
     if (verdict.noop) return { order: (await loadOrder(tx, orderId))!, changed: false };
 
-    const col = timestampColumn[to];
-    const sets = [`status = $2`, `updated_at = clock_timestamp()`];
-    if (col) sets.push(`${col} = clock_timestamp()`);
-    if (to === 'READY') sets.push(`next_dispatch_at = clock_timestamp()`, `dispatch_attempts = 0`);
-    if (to === 'CANCELLED') sets.push(`cancel_reason = $3`, `cancelled_by = $4`, `next_dispatch_at = null`);
-    await tx.query(`update orders set ${sets.join(', ')} where id = $1`, to === 'CANCELLED' ? [orderId, to, reason ?? null, actor.role] : [orderId, to]);
-    await tx.query(
-      `insert into order_status_history(order_id, from_status, to_status, actor_role, actor_id, reason) values ($1,$2,$3,$4,$5,$6)`,
-      [orderId, o.status, to, actor.role, actor.id, reason ?? null],
-    );
-
-    if (to === 'DELIVERED') await releaseAssignment(tx, orderId, 'COMPLETED');
-    if (to === 'CANCELLED') {
-      const closed = await closePendingOffers(tx, orderId, 'CANCELLED');
-      for (const c of closed) await emit(tx, { type: 'offer.cancelled', order_id: orderId, rider_id: c.rider_id, data: { offer_id: c.id } });
-      await releaseAssignment(tx, orderId, 'CANCELLED');
-      if (o.payment_status === 'PAID') {
-        await tx.query(`update orders set payment_status='REFUNDED' where id=$1`, [orderId]);
-        await tx.query(`update payments set status='REFUNDED' where order_id=$1`, [orderId]);
-      }
-    }
-    if (actor.role === 'ADMIN') await audit(tx, { actorId: actor.id, actorRole: actor.role, action: `order.${to.toLowerCase()}`, entity: 'order', entityId: orderId, details: { from: o.status, reason } });
-
-    await emit(tx, {
-      type: to === 'READY' ? 'order.ready' : to === 'DELIVERED' ? 'order.delivered' : to === 'CANCELLED' ? 'order.cancelled' : 'order.status',
-      order_id: orderId, customer_id: o.customer_id, restaurant_id: o.restaurant_id, rider_id: o.rider_id ?? undefined,
-      data: { from: o.status, status: to, by: actor.role, reason },
-    });
+    await applyTransition(tx, o as LockedOrder, to, actor, reason);
     return { order: (await loadOrder(tx, orderId))!, changed: true };
   });
 }

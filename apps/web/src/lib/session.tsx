@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type Role, type Session } from "./api";
 import { dropSession, readSessions, saveSession, subscribe, type Store } from "./auth-store";
@@ -10,7 +11,8 @@ type Ctx = {
   sessions: Store;
   login: (email: string, password: string) => Promise<Session>;
   logout: (role: Role) => void;
-  register: (input: { name: string; email: string; password: string }) => Promise<Session>;
+  /** Signs in, or creates the customer account. `password` connects Google to an existing account. */
+  google: (credential: string, password?: string) => Promise<Session>;
 };
 
 const SessionContext = createContext<Ctx | null>(null);
@@ -25,15 +27,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return subscribe(() => setSessions(readSessions()));
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => saveSession(await api("/api/auth/login", { body: { email, password } })), []);
-  const register = useCallback(async (input: { name: string; email: string; password: string }) => saveSession(await api("/api/auth/register", { body: input })), []);
+  const cache = useQueryClient();
+  const start = useCallback((r: Parameters<typeof saveSession>[0]) => {
+    cache.removeQueries({ type: "inactive" }); // or the previous account's orders could show under this one
+    return saveSession(r);
+  }, [cache]);
+  const login = useCallback(async (email: string, password: string) => start(await api("/api/auth/login", { body: { email, password } })), [start]);
+  const google = useCallback(async (credential: string, password?: string) => start(await api("/api/auth/google", { body: { credential, password } })), [start]);
   const logout = useCallback((role: Role) => {
     dropSession(role);
     // Ends the session on the server too, so the refresh cookie is worthless even if it was copied.
     void api("/api/auth/logout", { body: { role } }).catch(() => undefined);
   }, []);
 
-  const value = useMemo(() => ({ ready, sessions, login, logout, register }), [ready, sessions, login, logout, register]);
+  const value = useMemo(() => ({ ready, sessions, login, logout, google }), [ready, sessions, login, logout, google]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 

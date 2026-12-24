@@ -3,7 +3,8 @@ import { config } from '../../config';
 import { emit } from '../../lib/outbox';
 import { logger } from '../../lib/logger';
 import { offersTotal } from '../../lib/metrics';
-import { closePendingOffers } from './capacity';
+import { applyTransition } from '../orders/service';
+import { closePendingOffers, releaseAssignment } from './capacity';
 import { checkBatch, type BatchCheck, type Job } from './route-planner';
 import { zoneDecision } from './surge';
 
@@ -25,6 +26,7 @@ import { zoneDecision } from './surge';
 export type DispatchResult =
   | { result: 'offered'; offer_id: string; rider_id: string; distance_m: number; batch: boolean }
   | { result: 'no_rider'; next_attempt_in_ms: number; radius_m: number }
+  | { result: 'gave_up' }
   | { result: 'skipped'; reason: string };
 
 type Candidate = { id: string; load: number; capacity: number; distance_m: number; lat: number; lng: number };
@@ -80,7 +82,8 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
 
   return withTx(async (tx) => {
     const o = (await tx.query(
-      `select id, status, rider_id, customer_id, restaurant_id, dispatch_attempts, zone,
+      `select id, status, payment_status, rider_id, customer_id, restaurant_id, dispatch_attempts, zone,
+              extract(epoch from clock_timestamp() - coalesce(waiting_since, ready_at))::float8 waited_s,
               ST_Y(pickup_location::geometry) plat, ST_X(pickup_location::geometry) plng,
               ST_Y(dropoff_location::geometry) dlat, ST_X(dropoff_location::geometry) dlng
          from orders where id = $1 for update`, [orderId],
@@ -98,15 +101,26 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
       for (const c of closed) await recordExpiry(tx, o, c.id, c.rider_id, 'dispatch');
     }
 
-    // Fairness: skip riders who already rejected this order or let it expire.
-    const tried = (await tx.query(`select distinct rider_id from dispatch_offers where order_id=$1 and status in ('REJECTED','EXPIRED')`, [orderId])).rows.map((r) => r.rider_id);
+    // Food nobody can deliver: end the order rather than search forever. Checked only when no offer is
+    // open, so a rider who is still deciding keeps their 30 seconds.
+    if (config.DISPATCH_GIVE_UP_MINUTES > 0 && o.waited_s >= config.DISPATCH_GIVE_UP_MINUTES * 60) {
+      await applyTransition(tx, o, 'CANCELLED', { role: 'SYSTEM', id: null }, `No rider was available within ${config.DISPATCH_GIVE_UP_MINUTES} minutes`);
+      return { result: 'gave_up' };
+    }
+
+    // Fairness: skip riders who already rejected this order, let it expire, or lost it by going silent.
+    const tried = (await tx.query(`select distinct rider_id from dispatch_offers where order_id=$1 and status in ('REJECTED','EXPIRED','ACCEPTED')`, [orderId])).rows.map((r) => r.rider_id);
     const pickup = { lat: o.plat, lng: o.plng };
     let candidates = await findCandidates(tx, pickup, surge.radius_m, tried);
     let secondRound = false;
     if (!candidates.length && tried.length) {
-      // Everyone nearby has seen it: allow riders who merely timed out (not those who rejected).
-      const rejected = (await tx.query(`select distinct rider_id from dispatch_offers where order_id=$1 and status='REJECTED'`, [orderId])).rows.map((r) => r.rider_id);
-      candidates = await findCandidates(tx, pickup, surge.radius_m, rejected);
+      // Everyone nearby has seen it: allow riders who merely timed out, and one who lost the order if
+      // they have sent a location since the search restarted. Never those who rejected.
+      const excluded = (await tx.query(
+        `select distinct f.rider_id from dispatch_offers f join orders o on o.id=f.order_id
+         where f.order_id=$1 and (f.status='REJECTED' or (f.status='ACCEPTED'
+           and not exists (select 1 from rider_locations l where l.rider_id=f.rider_id and l.last_seen > o.waiting_since)))`, [orderId])).rows.map((r) => r.rider_id);
+      candidates = await findCandidates(tx, pickup, surge.radius_m, excluded);
       secondRound = true;
     }
 
@@ -229,6 +243,36 @@ export async function dueOrders(limit = 300) {
       limit $1`, [limit],
   );
   return r.rows.map((x) => x.id as string);
+}
+
+/**
+ * A rider who accepted and then went silent before pickup loses the order, and the search starts
+ * again. After pickup the food is with them, so the order stays and operations sees RIDER_OFFLINE.
+ * Accepting counts as a sign of life. Returns the orders that were taken back.
+ */
+export async function releaseSilentRiders(limit = 200) {
+  if (!config.REASSIGN_AFTER_SILENT_SECONDS) return [];
+  const silent = `o.status='READY' and o.rider_id is not null
+    and o.assigned_at < clock_timestamp() - make_interval(secs => $1)
+    and not exists (select 1 from rider_locations l where l.rider_id=o.rider_id and l.last_seen >= clock_timestamp() - make_interval(secs => $1))`;
+  const due = await pool.query(`select o.id from orders o where ${silent} limit $2`, [config.REASSIGN_AFTER_SILENT_SECONDS, limit]);
+  const released: string[] = [];
+  for (const { id } of due.rows) {
+    const done = await withTx(async (tx) => {
+      // Two steps: the condition must be read after the lock is held, or a pickup committed meanwhile is missed.
+      await tx.query(`select 1 from orders where id=$1 for update`, [id]);
+      const o = (await tx.query(`select o.id, o.rider_id, o.customer_id, o.restaurant_id from orders o where o.id=$2 and ${silent}`, [config.REASSIGN_AFTER_SILENT_SECONDS, id])).rows[0];
+      if (!o) return false;
+      await releaseAssignment(tx, id, 'CANCELLED');
+      await tx.query(
+        `update orders set rider_id=null, assigned_at=null, waiting_since=clock_timestamp(), next_dispatch_at=clock_timestamp(), dispatch_attempts=0, updated_at=clock_timestamp() where id=$1`, [id]);
+      await tx.query(`insert into dispatch_events(order_id, rider_id, type, details) values ($1,$2,'rider_unassigned',$3)`, [id, o.rider_id, JSON.stringify({ silent_for_more_than_s: config.REASSIGN_AFTER_SILENT_SECONDS })]);
+      await emit(tx, { type: 'order.unassigned', order_id: id, rider_id: o.rider_id, customer_id: o.customer_id, restaurant_id: o.restaurant_id });
+      return true;
+    }).catch((err) => { logger.warn({ err, order: id }, 'release of silent rider failed'); return false; });
+    if (done) released.push(id);
+  }
+  return released;
 }
 
 /** Capacity freed / rider back online: make nearby waiting orders due now. */

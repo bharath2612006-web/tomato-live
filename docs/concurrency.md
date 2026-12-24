@@ -70,7 +70,8 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
    `clock_timestamp()` is read **after** both locks are granted, so time spent waiting
    for a lock counts against the rider.
 5. Decide:
-   - already `ACCEPTED` → idempotent 200 (same rider retried);
+   - already `ACCEPTED` → idempotent 200 (same rider retried), or `409 ORDER_NOT_AVAILABLE` if the
+     order was taken back since;
    - `EXPIRED` → `409 OFFER_EXPIRED`;
    - other non-PENDING → `409 OFFER_NOT_AVAILABLE`;
    - past `expires_at` but still PENDING (expiry job late) → expire it **now** through the
@@ -98,6 +99,8 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
 | Different event id for an already-paid order | Recorded as `IGNORED_ALREADY_PAID` → 409, no side effects | #8 |
 | 100 parallel creates with one Idempotency-Key | PK `(customer_id, operation, key)` claim; exactly 1 order, 100 identical responses | #1 |
 | Worker crash after creating an offer | The offer exists with `expires_at`; the sweeper expires it if the delayed job is lost; the order redispatches | #10 |
+| Silent rider's order taken back vs their pickup | Both lock the order first; the sweep reads its conditions again after the lock, so exactly one wins and the slot is released at most once | `recovery.test.ts` |
+| Payment vs customer cancellation | Both lock the order; either the cancellation refunds the payment or the late payment is stored as refunded | `recovery.test.ts` |
 | Rider goes silent | Eligibility checks `last_seen > clock_timestamp() - 60s` at query time; no cleanup job required | #11 & 13 |
 
 ## Why not Redis locks or SERIALIZABLE?

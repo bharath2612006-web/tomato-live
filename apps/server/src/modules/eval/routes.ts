@@ -20,6 +20,7 @@ export async function evalRoutes(app: FastifyInstance) {
     schema: doc({
       tags: ['Evaluation'], summary: 'Create test actors near a point (ENABLE_EVAL_ENDPOINTS=true)', auth: false, body: ActorsBody,
       description: 'Creates riders (online, with a fresh location within ~2 km), restaurants (with a small menu) and customers (with a saved delivery location). Tokens are JWTs usable as `Authorization: Bearer <token>`.',
+      errors: { 429: '`RATE_LIMITED`: wait `Retry-After` seconds' },
       response: { 201: { description: 'Actors', example: { riders: [{ id: '…', token: 'eyJ…', capacity: 2 }], restaurants: [{ id: '…', token: 'eyJ…' }], customers: [{ id: '…', token: 'eyJ…' }] } } },
     }),
   }, async (req, reply) => {

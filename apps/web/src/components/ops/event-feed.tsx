@@ -10,7 +10,7 @@ import { clock, shortId } from "@/lib/format";
 const SHOWN = 80;
 
 const ICON: Record<string, LucideIcon> = {
-  "order.created": Receipt, "payment.succeeded": BadgeIndianRupee, "payment.failed": BadgeIndianRupee, "order.ready": BellRing, "offer.created": Send,
+  "order.created": Receipt, "payment.succeeded": BadgeIndianRupee, "payment.failed": BadgeIndianRupee, "payment.refunded": BadgeIndianRupee, "order.unassigned": WifiOff, "order.ready": BellRing, "offer.created": Send,
   "offer.expired": Hourglass, "offer.rejected": CircleX, "offer.cancelled": CircleX, "order.assigned": Bike, "order.delivered": House,
   "order.cancelled": CircleX, "batch.created": Route, "rider.offline": WifiOff,
 };

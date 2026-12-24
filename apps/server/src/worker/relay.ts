@@ -17,6 +17,8 @@ function wireName(e: Ev): { order?: string; actor?: string; ops: string } {
     case 'order.created': return { actor: 'order_created', ops: 'order_created' };
     case 'payment.succeeded': return { order: 'payment_status', actor: 'payment_status', ops: 'payment_verified' };
     case 'payment.failed': return { order: 'payment_status', actor: 'payment_status', ops: 'payment_failed' };
+    case 'payment.refunded': return { order: 'payment_status', actor: 'payment_status', ops: 'payment_refunded' };
+    case 'order.unassigned': return { order: 'rider_unassigned', actor: 'rider_unassigned', ops: 'rider_unassigned' };
     case 'order.status': return { order: 'order_status', actor: 'order_status', ops: 'order_status' };
     case 'order.ready': return { order: 'order_status', actor: 'order_status', ops: 'order_ready' };
     case 'order.assigned': return { order: 'rider_assigned', actor: 'rider_assigned', ops: 'rider_assigned' };
@@ -31,7 +33,7 @@ function wireName(e: Ev): { order?: string; actor?: string; ops: string } {
   }
 }
 
-const STAGE_EVENTS = new Set(['payment.succeeded', 'order.status', 'order.ready', 'order.assigned']);
+const STAGE_EVENTS = new Set(['payment.succeeded', 'order.status', 'order.ready', 'order.assigned', 'order.unassigned']);
 
 /**
  * Derived, best-effort work (ETA push, stop sequence). It reads the database several times per
@@ -56,12 +58,14 @@ async function publish(e: Ev) {
   if (e.order_id && w.order) {
     // Durable, replayable per-order stream (Last-Event-ID), then live fan-out.
     const key = orderStreamKey(e.order_id);
-    const id = await redis.xadd(key, 'MAXLEN', '~', '200', '*', 'event', w.order, 'data', JSON.stringify(data));
+    // The customer learns who the rider is on assignment, not who was merely asked.
+    const seen = e.type.startsWith('offer.') ? { ...data, rider_id: undefined } : data;
+    const id = await redis.xadd(key, 'MAXLEN', '~', '200', '*', 'event', w.order, 'data', JSON.stringify(seen));
     await redis.expire(key, 24 * 3600);
     // Stage changed: give the customer a fresh ETA soon (best effort; pings refresh it too). Pushed in the
     // same tick as the status event, so an ETA for the previous stage can never be published after it.
     if (STAGE_EVENTS.has(e.type)) etaRefresh.push(e.order_id, true);
-    await redis.publish(CH.order(e.order_id), JSON.stringify({ id, event: w.order, data }));
+    await redis.publish(CH.order(e.order_id), JSON.stringify({ id, event: w.order, data: seen }));
   }
   if (w.actor) {
     const audience = new Set<string>();
@@ -90,6 +94,10 @@ async function react(e: Ev) {
       break;
     case 'rider.capacity_freed':
       await enqueueKick(e.rider_id!);
+      break;
+    case 'order.unassigned':
+      await enqueueDispatch(e.order_id!, e.type);
+      routeRefresh.push(e.rider_id!, false);
       break;
     case 'order.assigned':
     case 'order.status':
@@ -172,7 +180,7 @@ export async function publishBatch(rows: OutboxRow[], handle: (e: Ev) => Promise
 
 /** Drain as soon as someone commits an event. Resubscribes by itself after a Redis restart; the poll covers the gap. */
 export async function listenOutbox() {
-  const sub = createRedis('outbox-wake');
+  const sub = createRedis('outbox-wake', { subscriber: true });
   let scheduled = false;
   sub.on('message', () => {
     if (scheduled) return;

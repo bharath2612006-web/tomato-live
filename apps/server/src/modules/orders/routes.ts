@@ -16,9 +16,15 @@ export async function orderRoutes(app: FastifyInstance) {
     preHandler: [authenticate, requireRole('CUSTOMER')],
     schema: doc({
       tags: ['Orders'], summary: 'Place an order (idempotent)',
-      description: 'Requires `Idempotency-Key`. Same key + same payload returns the original 201 response (header `Idempotent-Replayed: true`); same key + different payload returns 422. Items: `[{menu_item_id, quantity}]`. If items are omitted, `total` (paise) creates a single quick-order line; otherwise the first menu item is used. `delivery_location` defaults to the customer\'s saved location.',
+      description: 'Requires `Idempotency-Key`. Same key + same payload returns the original 201 response (header `Idempotent-Replayed: true`); same key + different payload returns 409. Only `restaurant_id` is required. Items are `[{menu_item_id, quantity}]`, or `{name, quantity}` for something on the menu; with no items the first menu item is used. `delivery_location` is `{lat, lng}` and defaults to the customer\'s saved location; `dropoff`, `drop`, `destination`, `location` and `delivery_lat`/`delivery_lng` mean the same, and camelCase names work. Coordinates under an unknown name are refused. Amounts are paise; if any price has decimals, all amounts in the request are read as rupees. Evaluation mode also accepts `{name, price, quantity}` items and a `total`, charged exactly with no delivery fee. Pay the `total` in the response.',
       body: CreateOrderBody, headers: z.object({ 'idempotency-key': z.string() }),
-      response: { 201: { description: 'Order created', example: ORDER_EXAMPLE }, 422: { description: 'Idempotency key reused with different payload' } },
+      response: { 201: { description: 'Order created, or the original order for a repeated key', example: ORDER_EXAMPLE } },
+      errors: {
+        400: '`VALIDATION_ERROR` or `IDEMPOTENCY_KEY_REQUIRED`',
+        409: '`IDEMPOTENCY_KEY_REUSED`: the key was used with a different payload',
+        422: '`RESTAURANT_NOT_FOUND`, `RESTAURANT_CLOSED`, `MENU_ITEM_NOT_FOUND`, `MENU_ITEM_UNAVAILABLE`, `OUT_OF_DELIVERY_AREA` or `CLIENT_PRICING_DISABLED`',
+        429: '`RATE_LIMITED`: wait `Retry-After` seconds',
+      },
     }),
   }, async (req, reply) => {
     const actor = actorOf(req);
@@ -76,8 +82,13 @@ export async function orderRoutes(app: FastifyInstance) {
     preHandler: authenticate,
     schema: doc({
       tags: ['Orders'], summary: 'Transition order status',
-      description: 'Body `{"status": "ACCEPTED" | "READY" | "PICKED_UP" | "DELIVERED" | "CANCELLED", "reason"?}`. Restaurant: ACCEPTED (requires PAID), READY. Assigned rider: PICKED_UP, DELIVERED. Cancellation: customer from PLACED/ACCEPTED, restaurant until pickup, admin any non-terminal. Illegal transitions return 409 `INVALID_ORDER_TRANSITION`. Repeating the current status is an idempotent no-op (200).',
+      description: 'Body `{"status": "ACCEPTED" | "READY" | "PICKED_UP" | "DELIVERED" | "CANCELLED", "reason"?}`. Restaurant: ACCEPTED (requires PAID), READY. Assigned rider: PICKED_UP, DELIVERED. Cancellation: customer from PLACED/ACCEPTED, restaurant until pickup, admin any non-terminal; the system cancels and refunds an order that finds no rider in time. Illegal transitions return 409 `INVALID_ORDER_TRANSITION`. Repeating the current status is an idempotent no-op (200).',
       params: idParams, body: StatusBody,
+      response: { 200: { description: 'The order; `changed` is false for a repeated request', example: { ...ORDER_EXAMPLE, status: 'ACCEPTED', payment_status: 'PAID', changed: true } } },
+      errors: {
+        403: '`FORBIDDEN` or `NOT_ASSIGNED_RIDER`',
+        409: '`INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED` or `CANCELLATION_NOT_ALLOWED`',
+      },
     }),
   }, async (req) => {
     const { id } = parse(idParams, req.params);

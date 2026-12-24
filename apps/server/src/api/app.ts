@@ -137,6 +137,7 @@ export async function buildApp() {
   await app.register(evalRoutes);
   await app.register(simRoutes);
 
+  app.get('/openapi.json', { schema: { hide: true } }, async () => app.swagger());
   app.get('/', { schema: { hide: true } }, async () => ({ name: 'Tomato Live API', docs: '/docs', health: '/health' }));
   return app;
 }

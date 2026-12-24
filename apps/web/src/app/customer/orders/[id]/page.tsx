@@ -80,6 +80,11 @@ export default function TrackOrder() {
         setRider((r) => ({ ...(r ?? {}), ...m.data }));
         setLastPing(Date.now());
         break;
+      case "rider_unassigned":
+        setRider(null);
+        setRoute(null);
+        void qc.invalidateQueries({ queryKey: ["order", id] });
+        break;
       case "route_updated":
         setRoute(m.data.route);
         break;
@@ -181,7 +186,7 @@ export default function TrackOrder() {
 
       <TicketPart>
         {o.status === "CANCELLED" && (
-          <Banner status="info" title={`Cancelled${o.cancelled_by ? ` by ${String(o.cancelled_by).toLowerCase()}` : ""}`} description={o.cancel_reason ?? undefined} className="mb-4" />
+          <Banner status="info" title={`Cancelled${o.cancelled_by ? ` ${o.cancelled_by === "SYSTEM" ? "automatically" : `by ${String(o.cancelled_by).toLowerCase()}`}` : ""}`} description={o.cancel_reason ?? undefined} className="mb-4" />
         )}
         <OrderProgress order={o} />
       </TicketPart>

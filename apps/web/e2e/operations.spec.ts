@@ -43,7 +43,7 @@ test("delays: picking an order asks support about that order", async ({ page }) 
   const errors = await adminPage(page, "/ops/delays");
   const orders = page.getByRole("region", { name: "Orders" });
   const first = orders.getByRole("listitem").first();
-  await expect(first.or(page.getByText("Nothing is delayed"))).toBeVisible();
+  await expect(first.or(page.getByRole("heading", { name: "Nothing is delayed" }))).toBeVisible();
   test.skip((await first.count()) === 0, "no delayed order in this database");
   await first.getByRole("button").click();
   await expect(page.getByRole("textbox", { name: "Order ID" })).toHaveValue(/^[0-9a-f-]{36}$/);

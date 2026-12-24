@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyDelay, type DelayInput } from '../../src/modules/support/delays';
-import { validateAnswer } from '../../src/modules/support/service';
+import { validateAnswer } from '../../src/modules/support/grounding';
 
 const now = Date.parse('2026-01-01T12:00:00Z');
 const ago = (m: number) => new Date(now - m * 60_000).toISOString();

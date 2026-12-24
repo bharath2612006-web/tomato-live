@@ -16,9 +16,10 @@ export const LocationBody = z.preprocess(
   (v: any) => {
     if (!v || typeof v !== 'object') return v;
     const ts = v.recorded_at ?? v.timestamp ?? v.ts;
+    const at = [v.location, v.coords, v.position].find((x) => x && typeof x === 'object') ?? v;
     return {
-      lat: v.lat ?? v.latitude,
-      lng: v.lng ?? v.lon ?? v.longitude,
+      lat: at.lat ?? at.latitude,
+      lng: at.lng ?? at.lon ?? at.longitude,
       heading: v.heading ?? v.bearing,
       speed: v.speed ?? v.speed_mps,
       accuracy: v.accuracy ?? v.accuracy_m,
@@ -111,6 +112,7 @@ export async function acceptOffer(riderId: string, offerId: string) {
     )).rows[0];
 
     if (off.status === 'ACCEPTED') {
+      if (o.rider_id !== riderId) return { ok: false, status: 409, code: 'ORDER_NOT_AVAILABLE', message: 'This order was taken back because your location stopped updating.' };
       return { ok: true, already: true, result: { offer_id: offerId, order_id: o.id, rider_id: riderId, status: 'ACCEPTED' } };
     }
     if (off.status === 'EXPIRED') return { ok: false, status: 409, code: 'OFFER_EXPIRED', message: 'This offer expired before it was accepted.' };

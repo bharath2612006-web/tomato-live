@@ -100,7 +100,8 @@ export default function RiderApp() {
 
   const status = useEventStream(online ? "/api/events/stream" : null, token, (m) => {
     if (m.event.startsWith("offer_")) void fetchOffers();
-    if (["rider_assigned", "order_status", "order_delivered", "order_cancelled", "route_updated"].includes(m.event)) void profile.refetch();
+    if (["rider_assigned", "rider_unassigned", "order_status", "order_delivered", "order_cancelled", "route_updated"].includes(m.event)) void profile.refetch();
+    if (m.event === "rider_unassigned") notify.info(`Order #${shortId(m.data.order_id)} was taken back because your location stopped updating`);
     if (m.event === "order_cancelled") notify.info(`Order #${shortId(m.data.order_id)} was cancelled`);
   });
 

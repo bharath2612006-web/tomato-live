@@ -48,5 +48,5 @@ export function openSse(req: FastifyRequest, reply: FastifyReply, kind: string, 
   expiry?.unref();
   const hb = setInterval(() => send('heartbeat', { t: new Date().toISOString() }), heartbeatMs);
   req.raw.on('close', close);
-  return { send, close, onClose: (fn) => closers.push(fn), closed: () => closed };
+  return { send, close, onClose: (fn) => { if (closed) fn(); else closers.push(fn); }, closed: () => closed };
 }

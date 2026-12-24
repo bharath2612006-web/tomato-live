@@ -15,8 +15,16 @@ export async function paymentRoutes(app: FastifyInstance) {
   app.post('/api/payments/webhook', {
     schema: doc({
       tags: ['Payments'], summary: 'Payment provider webhook (signed)', auth: false, body: WebhookEvent,
-      description: 'Header `X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`, computed over the exact raw bytes. Tolerance ±300s. Responses: 200 applied; 400 malformed/missing signature or payload; 401 INVALID_SIGNATURE / STALE_TIMESTAMP; 409 DUPLICATE_EVENT (replayed event id, no side effects) or PAYMENT_ALREADY_PROCESSED (different event id for an already-paid order, no side effects); 422 AMOUNT_MISMATCH / ORDER_NOT_FOUND.',
+      description: 'Header `X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`, computed over the exact raw bytes. Tolerance ±300s. Responses: 200 applied; 400 malformed/missing signature or payload; 401 INVALID_SIGNATURE / STALE_TIMESTAMP; 200 with `payment_status: REFUNDED` when the order was already cancelled; 409 DUPLICATE_EVENT (replayed event id, no side effects) or PAYMENT_ALREADY_PROCESSED (different event id for an already-paid order, no side effects); 422 AMOUNT_MISMATCH / ORDER_NOT_FOUND.',
       headers: z.object({ 'x-signature': z.string() }),
+      response: { 200: { description: 'Applied', example: { received: true, event_id: 'evt_123', order_id: '…', payment_status: 'PAID' } } },
+      errors: {
+        400: '`MISSING_SIGNATURE`, `MALFORMED_SIGNATURE`, `INVALID_PAYLOAD` or `UNSUPPORTED_EVENT_TYPE`',
+        401: '`INVALID_SIGNATURE` or `STALE_TIMESTAMP`',
+        409: '`DUPLICATE_EVENT` or `PAYMENT_ALREADY_PROCESSED`: no side effects',
+        422: '`AMOUNT_MISMATCH` or `ORDER_NOT_FOUND`: the event id stays usable',
+        429: '`RATE_LIMITED`: wait `Retry-After` seconds',
+      },
     }),
   }, async (req, reply) => {
     await rateLimit(req, 'webhook');

@@ -49,6 +49,9 @@ harmless (see `concurrency.md`).
 8. **Nobody available.** The order stays `READY` and unassigned with capped exponential
    backoff (2 s, 4 s, 8 s … max 20 s via `next_dispatch_at`). Capacity release or a rider
    coming online resets the backoff immediately. No tight loops.
+9. **Giving up.** An order that has searched for `DISPATCH_GIVE_UP_MINUTES` (15) with no open
+   offer is cancelled by the system and refunded, in the same transaction that would have
+   searched again. `orders.waiting_since` marks the start of the search.
 
 ## Default rule: nearest eligible rider
 
@@ -65,6 +68,18 @@ before a farther idle rider only when both are eligible, and the decision JSON r
 - The sweeper runs `expireOverdueOffers()` every second as a fallback for delayed or lost jobs.
 - Late accept: `409 OFFER_EXPIRED`, decided by the database clock inside the accept
   transaction, whether or not the expiry job has run.
+
+## A rider who disappears after accepting
+
+Every 5 s the worker runs `releaseSilentRiders()`. A READY order whose rider has sent no
+location for `REASSIGN_AFTER_SILENT_SECONDS` (180) goes back to the search: the assignment is
+cancelled, the slot is released once, and `order.unassigned` is written to the outbox, all in
+one transaction. The order gets a full new search period. If the rider returns, their old accept
+gets `409 ORDER_NOT_AVAILABLE`. They can be offered the order again, but only after every other nearby
+rider and only once they have sent a location.
+
+After pickup the order stays with the rider, because the food does too. Operations sees it as
+`RIDER_OFFLINE`.
 
 ## Surge-aware dispatch (bonus)
 
