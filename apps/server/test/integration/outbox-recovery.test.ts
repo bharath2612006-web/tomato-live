@@ -156,8 +156,9 @@ describe('infrastructure failures', () => {
     const publish = redis.publish.bind(redis);
     const spy = vi.spyOn(redis, 'publish').mockImplementation((async (ch: string, m: string) => {
       const n = await publish(ch, m);
-      // The relay's connection is the one holding its lock.
-      if (ch === CH.order(o.id)) await pool.query(`select pg_terminate_backend(pid) from pg_locks where locktype='advisory' and objid=727275 and granted and database=(select oid from pg_database where datname=current_database())`);
+      // Die on this event only: ETA and route updates of the order pass here too, at any moment.
+      // The relay's connection is the one holding its lock; 5000 waits until it is gone, and the lock with it.
+      if (ch === CH.order(o.id) && JSON.parse(m).seq === id) await pool.query(`select pg_terminate_backend(pid, 5000) from pg_locks where locktype='advisory' and objid=727275 and granted and database=(select oid from pg_database where datname=current_database())`);
       return n;
     }) as any);
     await drainOutbox();
