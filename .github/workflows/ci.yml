@@ -22,7 +22,7 @@ jobs:
           POSTGRES_DB: tomato
         ports: ["55432:5432"]
         options: >-
-          --health-cmd "pg_isready -U tomato -d tomato"
+          --health-cmd "pg_isready -h 127.0.0.1 -U tomato -d tomato"
           --health-interval 3s --health-timeout 3s --health-retries 30
       redis:
         image: redis:7.4-alpine
@@ -49,15 +49,99 @@ jobs:
         run: pnpm test:integration
       - name: Concurrency tests
         run: pnpm test:concurrency
+      - name: Concurrency tests again, to expose timing problems
+        run: for i in 1 2 3; do pnpm test:concurrency || exit 1; done
       - name: Production build
         run: pnpm build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:4100
 
+  # The simulator with real orders, riders, payments and deliveries, on two APIs and two workers. Fails on any double
+  # assignment, capacity violation or duplicate order. Starts its own PostgreSQL and Redis.
+  simulation:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Cross-instance checks, then 10 riders and 20 orders
+        run: pnpm bench quick --replicas 2
+
+  browser:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: imresamu/postgis:17-3.5-alpine
+        env:
+          POSTGRES_USER: tomato
+          POSTGRES_PASSWORD: tomato
+          POSTGRES_DB: tomato
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U tomato -d tomato"
+          --health-interval 3s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7.4-alpine
+        ports: ["56379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s --health-timeout 3s --health-retries 30
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:4100
+      # A stand-in for Google, started by the test itself
+      GOOGLE_CLIENT_ID: e2e.apps.googleusercontent.com
+      GOOGLE_JWKS_URL: http://127.0.0.1:4199/certs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @tomato/web exec playwright install --with-deps chromium
+      - name: Start the application
+        run: |
+          cp .env.example .env
+          cd apps/server
+          node --env-file=../../.env dist/migrate.js --seed
+          for p in api worker simrunner; do nohup node --env-file=../../.env dist/$p.js > $RUNNER_TEMP/$p.log 2>&1 & done
+          cd ../web && nohup pnpm start > $RUNNER_TEMP/web.log 2>&1 &
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:4100/health/ready
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:3200
+      - name: Browser tests
+        run: pnpm test:e2e
+      - name: Application logs
+        if: failure()
+        run: tail -n 100 $RUNNER_TEMP/*.log
+
   docker:
     runs-on: ubuntu-latest
     needs: verify
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Build images
         run: docker compose --profile app build
+      - name: Start the containers
+        run: |
+          docker compose --profile app up -d
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:4100/health/ready
+          curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:3200
+      - name: Smoke test
+        run: node scripts/smoke-test.mjs http://localhost:4100
+        env: # the public demo account of the local containers
+          SMOKE_ADMIN_EMAIL: admin@demo.tomato.live
+          SMOKE_ADMIN_PASSWORD: Tomato@123
+      - name: Container logs
+        if: failure()
+        run: docker compose --profile app logs --tail 100

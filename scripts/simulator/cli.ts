@@ -6,13 +6,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULTS, PRESETS, runSimulation, type Metrics } from './core';
+import { isCorrect, PRESETS, PROFILES, runSimulation, type Metrics } from './core';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 const preset = flag('preset') ?? 'standard';
-const p = PRESETS[preset];
-if (!p) { console.error(`unknown preset ${preset}; choose one of ${Object.keys(PRESETS).join(', ')}`); process.exit(1); }
+const presets = { ...PRESETS, ...PROFILES };
+const p = presets[preset];
+if (!p) { console.error(`unknown preset ${preset}; choose one of ${Object.keys(presets).join(', ')}`); process.exit(1); }
 const num = (k: string) => (flag(k) !== undefined ? Number(flag(k)) : undefined);
 const apiUrl = flag('api') ?? process.env.API_URL ?? 'http://localhost:4100';
 
@@ -56,7 +57,7 @@ mkdirSync(outDir, { recursive: true });
 const out = join(outDir, `sim-${preset}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
 writeFileSync(out, JSON.stringify({ ...res, finished_at: new Date().toISOString(), wall_s: Math.round((Date.now() - t) / 1000) }, null, 2));
 
-const ok = m.double_assignments === 0 && m.capacity_violations === 0 && m.duplicate_accept_extra_success === 0 && m.late_accept_rejected === m.late_accept_probes && m.webhook_probes_rejected === m.webhook_probes && (m.invariants?.ok ?? true);
+const ok = isCorrect(m);
 console.log('\n================ RESULT ================');
 console.table({
   'orders created': m.orders_created, 'payments verified': m.payments_verified, 'orders READY (eligible for dispatch)': m.orders_ready,

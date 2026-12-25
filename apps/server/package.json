@@ -20,7 +20,8 @@
     "test:integration": "vitest run test/integration",
     "test:concurrency": "vitest run test/concurrency",
     "simulate": "tsx --env-file-if-exists=../../.env ../../scripts/simulator/cli.ts",
-    "simulate:eval": "tsx --env-file-if-exists=../../.env ../../scripts/simulator/cli.ts --preset eval"
+    "simulate:eval": "tsx --env-file-if-exists=../../.env ../../scripts/simulator/cli.ts --preset eval",
+    "bench": "node build.mjs && tsx ../../scripts/load-tests/bench.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

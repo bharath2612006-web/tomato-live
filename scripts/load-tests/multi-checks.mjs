@@ -1,11 +1,11 @@
-// Cross-instance checks. Runs inside the compose network so it can address each API instance directly.
-// Started by scripts/load-tests/multi-instance.sh.
+// Cross-instance checks. Started by scripts/load-tests/multi-instance.sh inside the compose network, where it finds each
+// API instance by name, or by bench.ts with --replicas, which names them in API_NODES (no balancer there).
 import { createHmac, randomUUID } from 'node:crypto';
 import { resolve4 } from 'node:dns/promises';
-const ips = (await resolve4('api')).sort();
-if (ips.length < 2) { console.error('need at least 2 API instances, found', ips); process.exit(2); }
-const [A, B] = ips.map((ip) => `http://${ip}:4100`);
-const LB = 'http://balancer:4100';
+const nodes = process.env.API_NODES?.split(',') ?? (await resolve4('api')).sort().map((ip) => `http://${ip}:4100`);
+if (nodes.length < 2) { console.error('need at least 2 API instances, found', nodes); process.exit(2); }
+const [A, B] = nodes;
+const LB = process.env.API_NODES ? A : 'http://balancer:4100';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const call = async (base, method, path, { t, b, h = {}, raw } = {}) => {
   const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(t ? { authorization: `Bearer ${t}` } : {}), ...h }, body: raw ?? (b === undefined ? undefined : JSON.stringify(b)) });
@@ -40,9 +40,11 @@ const rider = new Map(actors.riders.map((r) => [r.id, r]));
 const order = async (base = A) => (await call(base, 'POST', '/api/orders', { t: cust.token, h: { 'idempotency-key': randomUUID() }, b: { restaurant_id: rest.id } })).body;
 
 // 1. The balancer really uses both.
-const by = new Set();
-for (let i = 0; i < 10; i++) by.add((await call(LB, 'GET', '/health/live')).by);
-check('balancer spreads requests over both instances', by.size === 2, [...by].join(', '));
+if (!process.env.API_NODES) {
+  const by = new Set();
+  for (let i = 0; i < 10; i++) by.add((await call(LB, 'GET', '/health/live')).by);
+  check('balancer spreads requests over both instances', by.size === 2, [...by].join(', '));
+}
 
 // 2. One idempotency key, 100 parallel requests, half to each instance.
 const key = randomUUID();
@@ -106,7 +108,7 @@ const renewed = await call(B, 'POST', '/api/auth/refresh', { b: { refresh_token:
 await call(A, 'POST', '/api/auth/logout', { b: { refresh_token: renewed.body.refresh_token } });
 check('a session started on A renews on B, and a logout on A ends it on B', renewed.s === 200 && (await call(B, 'POST', '/api/auth/refresh', { b: { refresh_token: renewed.body.refresh_token } })).s === 401);
 
-const admin = (await call(LB, 'POST', '/api/auth/login', { b: { email: 'admin@demo.tomato.live', password: 'Tomato@123' } })).body.access_token;
+const admin = (await call(LB, 'POST', '/api/auth/login', { b: { email: 'admin@demo.tomato.live', password: process.env.ADMIN_PASSWORD ?? 'Tomato@123' } })).body.access_token;
 const sys = (await call(LB, 'GET', '/api/ops/system', { t: admin })).body;
 check('system page lists every instance', sys.worker.instances.length === 2 && sys.api_process.instances.length === 2, `${sys.worker.instances.length} workers, ${sys.api_process.instances.length} APIs`);
 const inv = (await call(LB, 'GET', '/api/ops/invariants', { t: admin })).body;

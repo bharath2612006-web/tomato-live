@@ -8,9 +8,12 @@
  * server invariant queries.
  */
 import { createHmac, randomUUID } from 'node:crypto';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 
 export type SimConfig = {
   apiUrl: string;
+  /** Several instances of the same app: every request and stream goes to one picked at random. */
+  apiUrls?: string[];
   riders: number;
   restaurants: number;
   customers: number;
@@ -36,6 +39,15 @@ export type SimConfig = {
   duplicateAcceptProbe: boolean; // fire parallel duplicate accepts (must yield exactly one assignment)
   paymentSecurityProbe: boolean; // forged / stale / tampered / replayed / second-event webhooks (all must be rejected)
   graceSec: number;              // keep running after arrivals end, until all settle or this elapses
+  /** Real speeds: each rider gets one from this range instead of riderSpeedMps. */
+  speedRangeKmh?: [number, number];
+  demandShape: 'uniform' | 'peak'; // evenly over durationSec, or rising to a peak in the middle
+  burstSize: number;             // orders placed at the same instant
+  parallelCreates: number;       // identical requests with one Idempotency-Key, sent together, per order
+  acceptDelaySec: [number, number]; // how long a rider looks at an offer before accepting
+  cancelProbability: number;     // chance an order is cancelled: before or after payment, in the kitchen, or once ready
+  streamsPerOrder: number;       // live tracking connections the customer keeps open per order
+  retryFailures: boolean;        // repeat requests that got no answer or a 5xx, as a real client would (fault runs)
   actorsProvider?: (n: { riders: number; restaurants: number; customers: number; near: { lat: number; lng: number }; rider_capacity: number }) => Promise<Actors>;
 };
 
@@ -54,11 +66,30 @@ export const PRESETS: Record<string, Partial<SimConfig> & { label: string; descr
   payments: { label: 'Payment security', description: '20% failed payments; forged, stale, tampered and replayed webhooks on every 2nd order', riders: 10, restaurants: 3, customers: 20, orders: 20, durationSec: 30, paymentSuccessProbability: 0.8, paymentSecurityProbe: true },
 };
 
+/** Real street speeds and short trips (deliveries within about 1 km). For the CLI and `pnpm bench`; not shown in the web lab. */
+const REAL = { speedRangeKmh: [20, 40] as [number, number], radiusM: 900, restaurants: 8, customers: 100, prepSeconds: [8, 20] as [number, number], acceptDelaySec: [2, 10] as [number, number], streamsPerOrder: 1, graceSec: 420 };
+export const PROFILES: Record<string, Partial<SimConfig> & { label: string; description: string }> = {
+  normal: { ...REAL, label: 'Normal demand', description: '40 riders, 50 orders over 90 s', riders: 40, orders: 50, durationSec: 90 },
+  lunch: { ...REAL, label: 'Lunch peak', description: '70 riders, 120 orders in 90 s, most of them around the middle', riders: 70, orders: 120, durationSec: 90, demandShape: 'peak' },
+  dinner: { ...REAL, label: 'Dinner peak', description: '80 riders, 160 orders in 120 s, slower kitchens, some cancellations', riders: 80, orders: 160, durationSec: 120, demandShape: 'peak', prepSeconds: [15, 40], cancelProbability: 0.04 },
+  scarce: { ...REAL, label: 'Rider shortage', description: '10 riders for 50 orders: most have to wait for a free slot', riders: 10, orders: 50, durationSec: 60 },
+  silence: { ...REAL, label: 'Rider silence', description: '30% of riders lose their connection for 70 s', riders: 40, orders: 50, durationSec: 90, riderOfflineProbability: 0.3 },
+  'slow-accept': { ...REAL, label: 'Delayed acceptance', description: 'Riders take 15 to 29 s of the 30 s, and one in five offers is ignored', riders: 40, orders: 40, durationSec: 60, acceptDelaySec: [15, 29], acceptProbability: 0.8, lateAcceptProbe: true },
+  'payment-failure': { ...REAL, label: 'Payment failure', description: '30% of payments fail; forged, stale, changed and repeated webhooks', riders: 25, orders: 40, durationSec: 60, paymentSuccessProbability: 0.7, paymentSecurityProbe: true },
+  cancellation: { ...REAL, label: 'Cancellation', description: '40% of orders are cancelled, at every stage where it is allowed', riders: 30, orders: 60, durationSec: 60, cancelProbability: 0.4 },
+  burst: { ...REAL, label: 'Concurrent order creation', description: '20 orders at the same instant, each sent 5 times with one key', riders: 70, orders: 100, durationSec: 60, burstSize: 20, parallelCreates: 5 },
+  viewers: { ...REAL, label: 'Many tracking connections', description: '10 live connections per order, about 500 at once', riders: 50, orders: 60, durationSec: 60, streamsPerOrder: 10 },
+  'worker-restart': { ...REAL, label: 'Worker restart', description: 'Normal demand; `pnpm bench` kills the only worker mid-run and starts it again 10 s later', riders: 40, orders: 50, durationSec: 90, retryFailures: true },
+  'redis-outage': { ...REAL, label: 'Redis interruption', description: 'Normal demand; `pnpm bench` stops Redis mid-run for 10 s', riders: 40, orders: 50, durationSec: 90, retryFailures: true },
+  soak: { ...REAL, label: 'Sustained load', description: 'A constant rate; set --rate and --minutes (default 2 orders/s for 2 minutes)', riders: 200, orders: 240, durationSec: 120, restaurants: 20, customers: 300, radiusM: 1500 },
+};
+
 export const DEFAULTS: Omit<SimConfig, 'apiUrl' | 'webhookSecret'> = {
   riders: 100, restaurants: 10, customers: 200, orders: 300, durationSec: 120, riderCapacity: 2,
   riderSpeedMps: 150, pingIntervalSec: 5, acceptProbability: 0.95, rejectProbability: 0.02, paymentSuccessProbability: 1,
   prepSeconds: [3, 8], riderOfflineProbability: 0, center: { lat: 12.9716, lng: 77.5946 }, radiusM: 3000, seed: 42,
   lateAcceptProbe: false, duplicateAcceptProbe: false, paymentSecurityProbe: false, graceSec: 240,
+  demandShape: 'uniform', burstSize: 1, parallelCreates: 1, acceptDelaySec: [0.3, 1.5], cancelProbability: 0, streamsPerOrder: 0, retryFailures: false,
 };
 
 // --- utilities ---------------------------------------------------------------
@@ -97,6 +128,13 @@ function drive(a: { lat: number; lng: number }, line: Nav['line'], end: { lat: n
 function jitter(c: { lat: number; lng: number }, r: number, rnd: () => number) {
   const rr = r * Math.sqrt(rnd()), t = 2 * Math.PI * rnd();
   return { lat: c.lat + (rr * Math.cos(t)) / 111320, lng: c.lng + (rr * Math.sin(t)) / (111320 * Math.cos(rad(c.lat))) };
+}
+/** Seconds after the start at which each order is placed. */
+export function arrivalTimes(orders: number, durationSec: number, shape: SimConfig['demandShape']) {
+  return Array.from({ length: orders }, (_, i) => {
+    const u = i / orders;
+    return durationSec * (shape === 'uniform' ? u : u < 0.5 ? Math.sqrt(u / 2) : 1 - Math.sqrt((1 - u) / 2));
+  });
 }
 const pct = (xs: number[], p: number) => {
   if (!xs.length) return null;
@@ -148,7 +186,17 @@ function emptyMetrics() {
     batched_assignments: 0,
     max_rider_concurrent: 0,
     rider_utilization_pct: 0,
-    latency: { api_p50_ms: null as number | null, api_p95_ms: null as number | null, api_p99_ms: null as number | null, location_p95_ms: null as number | null },
+    duplicate_orders: 0,          // extra orders made by identical parallel requests; must be 0
+    /** What customers' tracking connections saw, from sending the request to the event arriving (includes the API call itself). */
+    tracking: {
+      streams_opened: 0, streams_reconnected: 0, streams_told_end: 0, status_went_back: 0,
+      status_ms: { p50: null as number | null, p95: null as number | null, p99: null as number | null },
+      location_ms: { p50: null as number | null, p95: null as number | null, p99: null as number | null },
+      eta_ms: { p50: null as number | null, p95: null as number | null, p99: null as number | null },
+    },
+    /** This load generator's own event loop. Above a few ms, the client-side latencies here are too high by about as much. */
+    client_event_loop_p99_ms: 0,
+    latency: { api_p50_ms: null as number | null, api_p95_ms: null as number | null, api_p99_ms: null as number | null, location_p50_ms: null as number | null, location_p95_ms: null as number | null, location_p99_ms: null as number | null },
     ready_to_offer_s: { p50: null as number | null, p95: null as number | null, p99: null as number | null },
     ready_to_assign_s: { p50: null as number | null, p95: null as number | null, p99: null as number | null },
     throughput_rps: 0,
@@ -159,22 +207,27 @@ function emptyMetrics() {
   };
 }
 
+/** What must hold in every run, whatever the load. Failed requests and waiting orders are reported, not judged here. */
+export const isCorrect = (m: Metrics) => m.double_assignments === 0 && m.capacity_violations === 0 && m.duplicate_orders === 0 && m.duplicate_accept_extra_success === 0
+  && m.tracking.status_went_back === 0 && m.late_accept_rejected === m.late_accept_probes && m.webhook_probes_rejected === m.webhook_probes && (m.invariants?.ok ?? true);
+
 export type Control = { paused: boolean; stopped: boolean };
 
 export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string; webhookSecret: string }, onProgress?: (m: Metrics) => void, control: Control = { paused: false, stopped: false }) {
   const cfg = { ...DEFAULTS, ...cfgIn } as SimConfig;
   const rnd = rng(cfg.seed);
+  const anyApi = () => cfg.apiUrls?.[Math.floor(Math.random() * cfg.apiUrls.length)] ?? cfg.apiUrl;
   const m = emptyMetrics();
   const apiLat: number[] = [];
   const locLat: number[] = [];
   const t0 = Date.now();
 
-  const http = async (method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const once = async (method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}) => {
     const s = performance.now();
     m.http_requests++;
     try {
       const raw = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
-      const res = await fetch(cfg.apiUrl + path, {
+      const res = await fetch(anyApi() + path, {
         method,
         headers: { ...(raw ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
         body: raw,
@@ -186,12 +239,21 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
       if (res.status >= 500) { m.failed_requests++; if (m.errors.length < 20) m.errors.push(`${method} ${path} -> ${res.status}`); }
       let data: any = null;
       try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-      return { status: res.status, data };
+      return { status: res.status, data, repeated: false };
     } catch (e: any) {
       m.failed_requests++;
       if (m.errors.length < 20) m.errors.push(`${method} ${path} -> ${e?.message}`);
-      return { status: 0, data: null };
+      return { status: 0, data: null, repeated: false };
     }
+  };
+  const http = async (...req: Parameters<typeof once>) => {
+    let r = await once(...req);
+    // Every write is safe to repeat: same key, same event id, same status, same offer.
+    for (const end = Date.now() + 45_000; cfg.retryFailures && (r.status === 0 || r.status >= 500) && Date.now() < end && !control.stopped;) {
+      await sleep(1000);
+      r = { ...(await once(...req)), repeated: true };
+    }
+    return r;
   };
   const until = async (fn: () => boolean) => { while (!fn()) await sleep(200); };
   const waitIfPaused = async () => { while (control.paused && !control.stopped) await sleep(200); };
@@ -209,20 +271,21 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   }
 
   type RiderState = {
-    a: Actor; pos: { lat: number; lng: number }; nav: Nav | null; holding: Map<string, OrderState>; silentUntil: number; seenOffers: Set<string>;
+    a: Actor; pos: { lat: number; lng: number }; nav: Nav | null; speed: number; holding: Map<string, OrderState>; silentUntil: number; seenOffers: Set<string>;
   };
   type OrderState = {
     id: string; total: number; customer: Actor; restaurant: Actor; status: string;
     pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number }; readyAt?: number; firstOfferAt?: number; assignedAt?: number; rider?: string;
   };
-  const riders: RiderState[] = actors.riders.map((a) => ({ a, pos: a.location ?? jitter(cfg.center, cfg.radiusM, rnd), nav: null, holding: new Map(), silentUntil: 0, seenOffers: new Set() }));
+  const riders: RiderState[] = actors.riders.map((a) => ({ a, pos: a.location ?? jitter(cfg.center, cfg.radiusM, rnd), nav: null, speed: cfg.speedRangeKmh ? (cfg.speedRangeKmh[0] + rnd() * (cfg.speedRangeKmh[1] - cfg.speedRangeKmh[0])) / 3.6 : cfg.riderSpeedMps, holding: new Map(), silentUntil: 0, seenOffers: new Set() }));
   const orders = new Map<string, OrderState>();
   const acceptedBy = new Map<string, string>(); // order -> rider (first successful accept)
 
   const progress = setInterval(() => {
     m.elapsed_s = Math.round((Date.now() - t0) / 1000);
-    m.latency = { api_p50_ms: pct(apiLat, 50), api_p95_ms: pct(apiLat, 95), api_p99_ms: pct(apiLat, 99), location_p95_ms: pct(locLat, 95) };
+    m.latency = { api_p50_ms: pct(apiLat, 50), api_p95_ms: pct(apiLat, 95), api_p99_ms: pct(apiLat, 99), location_p50_ms: pct(locLat, 50), location_p95_ms: pct(locLat, 95), location_p99_ms: pct(locLat, 99) };
     m.throughput_rps = Math.round((m.http_requests / Math.max(1, m.elapsed_s)) * 10) / 10;
+    measureTracking();
     const held = riders.reduce((s, r) => s + r.holding.size, 0);
     m.rider_utilization_pct = Math.round((held / Math.max(1, riders.length * cfg.riderCapacity)) * 1000) / 10;
     m.waiting_for_capacity = [...orders.values()].filter((o) => o.status === 'READY' && !o.rider).length;
@@ -239,6 +302,61 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     }
     onProgress?.(m);
   }, 1000);
+
+  // Customers watching: when each request was sent, and when its event arrived on the tracking connection.
+  const sentAt = new Map<string, number>();
+  const seen = { status: [] as number[], location: [] as number[], eta: [] as number[] };
+  const streams: Promise<void>[] = [];
+  const closeStreams = new AbortController();
+  const sendStatus = (o: OrderState, token: string, status: string, reason?: string) => {
+    sentAt.set(`${o.id}:${status}`, performance.now());
+    return http('POST', `/api/orders/${o.id}/status`, token, { status, reason });
+  };
+  const RANK = ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED'];
+  const watch = async (o: OrderState) => {
+    let lastId: string | undefined, rank = -1, ended = false, fix: number | undefined;
+    const got = (event: string, d: any) => {
+      const now = performance.now();
+      if (event === 'rider_location') {
+        fix = sentAt.get(`${d.rider_id}:${d.recorded_at}`);
+        if (fix !== undefined) seen.location.push(now - fix);
+      } else if (event === 'eta_updated' && fix !== undefined) { seen.eta.push(now - fix); fix = undefined; }
+      if (event === 'snapshot' || !d?.status) return;
+      const sent = sentAt.get(`${o.id}:${d.status}`);
+      if (sent !== undefined && event !== 'eta_updated') seen.status.push(now - sent);
+      const at = RANK.indexOf(d.status);
+      if (at >= 0 && at < rank) m.tracking.status_went_back++;
+      rank = Math.max(rank, at);
+      if (d.status === 'DELIVERED' || d.status === 'CANCELLED') ended = true;
+    };
+    for (let tries = 0; !ended && !closeStreams.signal.aborted; tries++) {
+      if (tries) { await sleep(500 + Math.random() * 500); m.tracking.streams_reconnected++; }
+      try {
+        const res = await fetch(`${anyApi()}/api/orders/${o.id}/track`, { headers: { authorization: `Bearer ${o.customer.token}`, ...(lastId ? { 'last-event-id': lastId } : {}) }, signal: closeStreams.signal });
+        if (!res.ok || !res.body) { if (m.errors.length < 20) m.errors.push(`track -> ${res.status}`); continue; }
+        if (!tries) m.tracking.streams_opened++;
+        let buf = '';
+        for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+          buf += chunk;
+          for (let i; (i = buf.indexOf('\n\n')) >= 0; buf = buf.slice(i + 2)) {
+            const field = (k: string) => buf.slice(0, i).split('\n').find((l) => l.startsWith(`${k}:`))?.slice(k.length + 1).trim();
+            lastId = field('id') ?? lastId;
+            const data = field('data');
+            if (data) got(field('event') ?? 'message', JSON.parse(data));
+          }
+          if (ended) break;
+        }
+      } catch { /* closed by us, or the connection dropped: try again */ }
+    }
+    if (ended) m.tracking.streams_told_end++;
+  };
+  const loop = monitorEventLoopDelay({ resolution: 20 });
+  loop.enable();
+  const measureTracking = () => {
+    const of = (xs: number[]) => ({ p50: pct(xs, 50), p95: pct(xs, 95), p99: pct(xs, 99) });
+    Object.assign(m.tracking, { status_ms: of(seen.status), location_ms: of(seen.location), eta_ms: of(seen.eta) });
+    m.client_event_loop_p99_ms = Math.round(loop.percentile(99) / 1e5) / 10;
+  };
 
   // 2) Rider loops: ping location, poll offers, move, pick up, deliver.
   const riderLoop = async (r: RiderState) => {
@@ -268,19 +386,21 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
         if (n.data?.path?.basis === 'road_route') m.road_routes++; else m.straight_routes++;
       }
       const next = targets.find((t) => `${t.o.id}:${t.kind}` === r.nav?.target) ?? targets[0];
-      if (next && !silent) r.pos = drive(r.pos, r.nav?.line ?? [], next.p, cfg.riderSpeedMps * (tick / 1000));
+      if (next && !silent) r.pos = drive(r.pos, r.nav?.line ?? [], next.p, r.speed * (tick / 1000));
 
       if (!silent && now - lastPing >= cfg.pingIntervalSec * 1000) {
         lastPing = now;
-        const res = await http('POST', `/api/riders/${r.a.id}/location`, r.a.token, { lat: r.pos.lat, lng: r.pos.lng, recorded_at: new Date().toISOString() });
+        const recorded_at = new Date().toISOString();
+        if (cfg.streamsPerOrder) sentAt.set(`${r.a.id}:${recorded_at}`, performance.now());
+        const res = await once('POST', `/api/riders/${r.a.id}/location`, r.a.token, { lat: r.pos.lat, lng: r.pos.lng, recorded_at });
         if (res.status === 202) m.location_pings++; else m.location_ping_errors++;
         // Stops are confirmed only at the reported position.
         if (next && dist(r.pos, next.p) < 60) {
           if (next.kind === 'pickup' && next.o.status === 'READY') {
-            const s = await http('POST', `/api/orders/${next.o.id}/status`, r.a.token, { status: 'PICKED_UP' });
+            const s = await sendStatus(next.o, r.a.token, 'PICKED_UP');
             if (s.status === 200) { next.o.status = 'PICKED_UP'; m.orders_picked_up++; }
           } else if (next.kind === 'dropoff' && next.o.status === 'PICKED_UP') {
-            const s = await http('POST', `/api/orders/${next.o.id}/status`, r.a.token, { status: 'DELIVERED' });
+            const s = await sendStatus(next.o, r.a.token, 'DELIVERED');
             if (s.status === 200) { next.o.status = 'DELIVERED'; m.orders_delivered++; r.holding.delete(next.o.id); }
           }
         }
@@ -329,7 +449,8 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
       }
       return;
     }
-    await sleep(300 + rnd() * 1200);
+    const [quick, slow] = cfg.acceptDelaySec;
+    await sleep((quick + rnd() * (slow - quick)) * 1000);
     const path = `/api/riders/${r.a.id}/offers/${off.offer_id}/accept`;
     const attempts = cfg.duplicateAcceptProbe ? 3 : 1;
     const results = await Promise.all(Array.from({ length: attempts }, () => http('POST', path, r.a.token)));
@@ -346,7 +467,7 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     m.orders_assigned++;
     if (off.batch) m.batched_assignments++;
     const st = o ?? orders.get(orderId);
-    if (st) { st.rider = r.a.id; st.assignedAt = Date.now(); r.holding.set(orderId, st); }
+    if (st) { st.rider = r.a.id; st.assignedAt = Date.now(); if (st.status !== 'CANCELLED') r.holding.set(orderId, st); }
     if (r.holding.size > cfg.riderCapacity) m.capacity_violations++;
     m.max_rider_concurrent = Math.max(m.max_rider_concurrent, r.holding.size);
   };
@@ -357,8 +478,10 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     const restaurant = actors.restaurants[Math.floor(rnd() * actors.restaurants.length)]!;
     const key = randomUUID();
     const body = { restaurant_id: restaurant.id, items: undefined, notes: `sim order ${i}` };
-    const c = await http('POST', '/api/orders', customer.token, body, { 'idempotency-key': key });
-    if (c.status !== 201) return;
+    const copies = await Promise.all(Array.from({ length: cfg.parallelCreates }, () => http('POST', '/api/orders', customer.token, body, { 'idempotency-key': key })));
+    const c = copies.find((x) => x.status === 201);
+    if (!c) return;
+    m.duplicate_orders += new Set(copies.filter((x) => x.data?.id).map((x) => x.data.id)).size - 1;
     m.orders_created++;
     // Client retry with the same key must return the same order.
     if (i % 25 === 0) {
@@ -368,8 +491,18 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     }
     const o: OrderState = { id: c.data.id, total: c.data.total, customer, restaurant, status: 'PLACED', pickup: c.data.pickup, dropoff: c.data.dropoff };
     orders.set(o.id, o);
+    for (let n = 0; n < cfg.streamsPerOrder; n++) streams.push(watch(o));
+    // 0: before paying, 1: after paying, 2: while cooking, 3: once ready, with or without a rider.
+    const cancelAt = cfg.cancelProbability && rnd() < cfg.cancelProbability ? Math.floor(rnd() * 4) : -1;
+    const cancel = async (token: string) => {
+      const r = await sendStatus(o, token, 'CANCELLED', 'simulated cancellation');
+      if (r.status !== 200) return; // already picked up
+      if (o.rider) riders.find((x) => x.a.id === o.rider)?.holding.delete(o.id);
+      o.status = 'CANCELLED'; m.orders_cancelled++;
+    };
 
     await sleep(200 + rnd() * 600);
+    if (cancelAt === 0) return cancel(customer.token);
     const paid = rnd() < cfg.paymentSuccessProbability;
     const raw = JSON.stringify({ id: `evt_${randomUUID()}`, type: paid ? 'payment.succeeded' : 'payment.failed', data: { order_id: o.id, amount: o.total } });
     const t = Math.floor(Date.now() / 1000);
@@ -394,33 +527,36 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
       const second = JSON.stringify({ id: `evt_${randomUUID()}`, type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
       await probe('second event for paid order', second, signWith(cfg.webhookSecret, Math.floor(Date.now() / 1000), second), [409]);
     }
-    if (!paid || w.status !== 200) {
+    if (!paid || !(w.status === 200 || (w.repeated && w.status === 409))) {
       m.payments_failed++;
       const cx = await http('POST', `/api/orders/${o.id}/status`, customer.token, { status: 'CANCELLED', reason: 'payment failed' });
       if (cx.status === 200) { o.status = 'CANCELLED'; m.orders_cancelled++; }
       return;
     }
     m.payments_verified++;
+    if (cancelAt === 1) return cancel(customer.token);
     await sleep(200 + rnd() * 800);
-    const acc = await http('POST', `/api/orders/${o.id}/status`, restaurant.token, { status: 'ACCEPTED' });
+    const acc = await sendStatus(o, restaurant.token, 'ACCEPTED');
     if (acc.status !== 200) return;
     m.orders_accepted_by_restaurant++;
     o.status = 'ACCEPTED';
     const [lo, hi] = cfg.prepSeconds;
     await sleep((lo + rnd() * (hi - lo)) * 1000);
     await waitIfPaused();
-    const rd = await http('POST', `/api/orders/${o.id}/status`, restaurant.token, { status: 'READY' });
+    if (cancelAt === 2) return cancel(restaurant.token);
+    const rd = await sendStatus(o, restaurant.token, 'READY');
     if (rd.status === 200) { o.status = 'READY'; o.readyAt = Date.now(); m.orders_ready++; }
+    if (cancelAt === 3) { await sleep(rnd() * 25_000); await cancel(restaurant.token); }
   };
 
   m.phase = 'running';
   const riderLoops = riders.map((r) => riderLoop(r));
   const flows: Promise<void>[] = [];
-  const gap = (cfg.durationSec * 1000) / Math.max(1, cfg.orders);
-  for (let i = 0; i < cfg.orders && !control.stopped; i++) {
+  const at = arrivalTimes(cfg.orders, cfg.durationSec, cfg.demandShape);
+  for (let i = 0; i < cfg.orders && !control.stopped; i += cfg.burstSize) {
     await waitIfPaused();
-    flows.push(orderFlow(i));
-    await sleep(gap);
+    for (let k = i; k < Math.min(i + cfg.burstSize, cfg.orders); k++) flows.push(orderFlow(k));
+    await sleep(((at[i + cfg.burstSize] ?? cfg.durationSec) - at[i]!) * 1000);
   }
   let stoppedByUser = control.stopped; // the loop above exits early only on a user stop
   await Promise.all(flows);
@@ -434,6 +570,12 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   control.stopped = true;              // from here on, only to end the rider loops
   await Promise.allSettled(riderLoops);
   clearInterval(progress);
+  // The last events may still be on their way.
+  await Promise.race([Promise.allSettled(streams), sleep(5000)]);
+  closeStreams.abort();
+  await Promise.allSettled(streams);
+  measureTracking();
+  loop.disable();
 
   // 5) Server-side timings + invariants (black-box: timeline endpoint as the restaurant).
   m.phase = 'verifying';
@@ -453,7 +595,7 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   }
   m.ready_to_offer_s = { p50: pct(toOffer, 50), p95: pct(toOffer, 95), p99: pct(toOffer, 99) };
   m.ready_to_assign_s = { p50: pct(toAssign, 50), p95: pct(toAssign, 95), p99: pct(toAssign, 99) };
-  m.latency = { api_p50_ms: pct(apiLat, 50), api_p95_ms: pct(apiLat, 95), api_p99_ms: pct(apiLat, 99), location_p95_ms: pct(locLat, 95) };
+  m.latency = { api_p50_ms: pct(apiLat, 50), api_p95_ms: pct(apiLat, 95), api_p99_ms: pct(apiLat, 99), location_p50_ms: pct(locLat, 50), location_p95_ms: pct(locLat, 95), location_p99_ms: pct(locLat, 99) };
   m.elapsed_s = Math.round((Date.now() - t0) / 1000);
   m.throughput_rps = Math.round((m.http_requests / Math.max(1, m.elapsed_s)) * 10) / 10;
   m.waiting_for_capacity = list.filter((o) => o.status === 'READY' && !o.rider).length;

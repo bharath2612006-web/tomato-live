@@ -26,6 +26,7 @@
     "test:e2e": "pnpm --filter @tomato/web test:e2e",
     "simulate": "pnpm --filter @tomato/server simulate",
     "simulate:eval": "pnpm --filter @tomato/server simulate:eval",
-    "load:test": "pnpm --filter @tomato/server simulate:eval"
+    "load:test": "pnpm --filter @tomato/server simulate:eval",
+    "bench": "pnpm --filter @tomato/server bench"
   }
 }
