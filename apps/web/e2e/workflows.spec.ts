@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 const API = process.env.E2E_API_URL ?? "http://localhost:4100";
 type Actor = { id: string; token: string };
@@ -19,9 +19,18 @@ async function city(size: { riders?: number; customers?: number }): Promise<City
   return { ...(await send("/api/eval/actors", undefined, { riders: 0, customers: 1, restaurants: 1, near, rider_capacity: 2, radius_m: 500, ...size })), near };
 }
 
-async function signedIn(browser: Browser, role: Role, actor: Actor, path: string): Promise<Page> {
+// The tests share one browser. Pages left open would go on drawing their maps and slow the later tests down.
+const opened: BrowserContext[] = [];
+test.afterEach(async () => {
+  await Promise.all(opened.splice(0).map((c) => c.close()));
+});
+
+async function signedIn(browser: Browser, role: Role, actor: Actor, path: string, { map = true } = {}): Promise<Page> {
   const { user } = await send("/api/auth/me", actor.token);
-  const page = await (await browser.newContext()).newPage();
+  const context = await browser.newContext();
+  opened.push(context);
+  const page = await context.newPage();
+  if (!map) await page.route("https://tiles.openfreemap.org/**", (r) => r.abort());
   await page.addInitScript((s) => localStorage.setItem("tomato.sessions.v1", JSON.stringify(s)), { [role]: { token: actor.token, user: { id: user.id, role, name: user.name }, expires_at: Date.now() + 3600_000 } });
   await page.goto(path);
   return page;
@@ -239,7 +248,8 @@ test("a rider who has arrived and whom nobody looks after stops reporting, and s
     const before = await seen();
     return expect.poll(seen, { timeout: 12_000 }).not.toBe(before);
   };
-  const page = await signedIn(browser, "RIDER", rider, "/rider");
+  // Without the map: a moved clock also drives its drawing, and that can freeze the page where there is no graphics card.
+  const page = await signedIn(browser, "RIDER", rider, "/rider", { map: false });
   await expect(page.getByText(/Location sent/)).toBeVisible();
   await page.clock.install(); // only this page's clock is moved on; the server's is not
   await page.goto("/rider");
