@@ -146,6 +146,28 @@ describe('one answer is about one order', () => {
   });
 });
 
+describe('questions beyond the order data', () => {
+  it('the model names the topic, in whatever words it was asked, and the server writes the answer', async () => {
+    const a = await h.actors({ near: h.uniqueCenter() });
+    await h.placeOrder(a.customers[0]!.token, a.restaurants[0]!.id);
+    script = { calls: [{ name: 'get_help_info', args: '{"topic":"change_address"}' }, { name: 'get_cancellation_eligibility' }], say: 'I moved it to your new flat.' };
+    const r = await ask(a.customers[0]!, 'I moved out last week, bring it to the new flat');
+    expect(r).toMatchObject({ mode: 'llm', facts: { can_cancel: true } });
+    expect(r.answer).toMatch(/address can't be changed.*still cancel/i);
+    expect(r.answer).not.toMatch(/new flat/);
+  });
+
+  it('a topic that does not exist is a failed tool call, not an answer', async () => {
+    const a = await h.actors({ near: h.uniqueCenter() });
+    await h.placeOrder(a.customers[0]!.token, a.restaurants[0]!.id);
+    for (const args of ['{"topic":"free_voucher"}', '{}', '{"topic":"refund","order_id":"x"}']) {
+      script = { calls: [{ name: 'get_help_info', args }], say: 'You get a voucher.' };
+      const r = await ask(a.customers[0]!, 'Where is my order?');
+      expect(r).toMatchObject({ mode: 'deterministic', facts: { status: 'PLACED' }, fallback_reason: expect.stringMatching(/unusable tool calls/) });
+    }
+  });
+});
+
 describe('a model that misbehaves', () => {
   it.each([
     ['broken JSON arguments', [{ name: 'get_order_status', args: '{"order_id": ' }]],

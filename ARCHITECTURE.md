@@ -153,7 +153,7 @@ Money is stored as whole paise, never as floating point. All times are UTC.
 
 Every path locks the order row first, then its offers, then the rider. A late accept is rejected
 by comparing the deadline with the database clock after the locks are held, so it doesn't matter
-whether the expiry job has run. A rider who went offline while holding an offer can't accept it.
+whether the expiry job has run. A rider who switched offline while holding an offer can't accept it.
 
 More: [database design](docs/database-design.md), [concurrency](docs/concurrency.md).
 
@@ -171,7 +171,8 @@ checks that the order belongs to the signed-in customer.
 
 `list_my_orders`, `get_order_details`, `get_order_status`, `get_payment_status`,
 `get_rider_location`, `get_dispatch_history`, `get_delivery_eta`, `get_delay_reason`,
-`get_order_timeline`, `get_cancellation_eligibility`
+`get_order_timeline`, `get_cancellation_eligibility`, and `get_help_info` for topics outside the order records
+(a refund request, a changed address, allergies), which returns fixed sentences
 
 The model chooses the tools. The answer itself is written by the server from their results, so the model can't
 add a status, time or cause of its own. [`grounding.ts`](apps/server/src/modules/support/grounding.ts) also

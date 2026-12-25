@@ -215,7 +215,7 @@ flowchart LR
   Q[POST /api/support/ask<br/>question + order_id] --> A{actor owns order?}
   A -- no --> X[404, no data]
   A -- yes --> M{LLM configured?}
-  M -- yes --> L[LLM with 10 read-only tools<br/>identity bound server-side]
+  M -- yes --> L[LLM with 11 read-only tools<br/>identity bound server-side]
   L -->|tool calls| T[tools.ts → SQL scoped to actor]
   T --> L
   L --> V[validateAnswer: the model's own text<br/>must match the tool results]
@@ -228,7 +228,8 @@ flowchart LR
 The model only decides **which tools** answer the question. Its own text is checked and then thrown away:
 every sentence a customer reads is written by `writeAnswer()` from tool results. A false claim that the check
 misses can therefore not reach anyone. All tools are bound to one order, chosen before the model is asked, so
-facts of two orders can't be mixed.
+facts of two orders can't be mixed. Topics outside the order records, such as a refund or a new address, are answered
+with fixed sentences from `get_help_info`: the model names the topic, never the promise.
 
 ## Delivery guarantees (honest version)
 

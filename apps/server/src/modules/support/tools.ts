@@ -14,6 +14,29 @@ import { classifyOrder } from './data';
  */
 export type ToolCtx = { actor: Actor; orderId: string | null };
 
+/**
+ * What support can say about things that are in no order record. The model only names the topic; the
+ * sentences are these, so it cannot promise a voucher or a changed address.
+ */
+export const HELP = {
+  refund: "I can't issue refunds in this chat. A paid order is refunded automatically when it is cancelled.",
+  food_problem: "I'm sorry about that. I can't check or replace food from this chat, so please tell the restaurant.",
+  not_received: "I'm sorry. This is what our records say; if it's wrong, please tell the restaurant.",
+  complaint: "I'm sorry to hear that. I can't take complaints in this chat.",
+  ingredients: "I don't know the ingredients. If you have an allergy, please ask the restaurant before you eat it.",
+  change_address: "The delivery address can't be changed after ordering.",
+  change_items: "The items can't be changed after ordering.",
+  contact: "I can't share phone numbers in this chat.",
+  weather_or_traffic: "I can't see the weather or traffic, only the records of your order.",
+  thanks: "You're welcome! Ask me any time about your order.",
+  greeting: 'Hello! Ask me where your order is, when it arrives, or about its payment, items or cancellation.',
+  other: "I'm not sure I can help with that.",
+} as const;
+export type HelpTopic = keyof typeof HELP;
+const HelpArg = z.strictObject({ topic: z.enum(Object.keys(HELP) as [HelpTopic, ...HelpTopic[]]) });
+
+const TOO_LATE: Record<string, string> = { READY: 'the food is ready', PICKED_UP: 'the rider has the food', DELIVERED: 'it has been delivered', CANCELLED: 'it is already cancelled' };
+
 const OrderArg = z.strictObject({ order_id: z.union([z.uuid(), z.literal(''), z.null()]).optional() });
 
 async function ownedOrder(ctx: ToolCtx, asked?: string | null) {
@@ -38,6 +61,7 @@ export const TOOL_DEFS = [
   ['get_delay_reason', 'Delay classification from real timestamps and dispatch events, with evidence.', { order_id: 'string' }],
   ['get_order_timeline', 'Chronological status history.', { order_id: 'string' }],
   ['get_cancellation_eligibility', 'Whether the customer can cancel this order now, and why.', { order_id: 'string' }],
+  ['get_help_info', 'What support can and cannot do about a topic that no order record covers: a refund request, bad, cold, wrong or missing food, an order that never came, a complaint about a person, ingredients or allergies, changing the address or items, phone numbers, weather or traffic, thanks, a greeting. Use "other" for anything else.', { topic: 'string' }],
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number][0];
@@ -46,7 +70,9 @@ export const openAiTools = TOOL_DEFS.map(([name, description, params]) => ({
   type: 'function' as const,
   function: {
     name, description,
-    parameters: { type: 'object', properties: Object.fromEntries(Object.keys(params).map((k) => [k, { type: 'string', description: 'Leave out. Only the order being discussed can be looked up.' }])), additionalProperties: false },
+    parameters: 'topic' in params
+      ? { type: 'object', properties: { topic: { type: 'string', enum: Object.keys(HELP) } }, required: ['topic'], additionalProperties: false }
+      : { type: 'object', properties: Object.fromEntries(Object.keys(params).map((k) => [k, { type: 'string', description: 'Leave out. Only the order being discussed can be looked up.' }])), additionalProperties: false },
   },
 }));
 
@@ -58,6 +84,10 @@ export async function runTool(ctx: ToolCtx, name: string, args: unknown): Promis
         where ${ctx.actor.role === 'ADMIN' ? 'true' : 'o.customer_id=$1'} order by o.created_at desc limit 5`,
       ctx.actor.role === 'ADMIN' ? [] : [ctx.actor.id]);
     return { orders: r.rows };
+  }
+  if (name === 'get_help_info') {
+    const help = HelpArg.safeParse(args);
+    return help.success ? { topic: help.data.topic, info: HELP[help.data.topic] } : { error: 'INVALID_ARGUMENTS', message: `topic must be one of: ${Object.keys(HELP).join(', ')}` };
   }
   const arg = OrderArg.safeParse(args);
   if (!arg.success) return { error: 'INVALID_ARGUMENTS', message: 'Only order_id (a UUID) is accepted; leave it out for the order being discussed.' };
@@ -110,7 +140,7 @@ export async function runTool(ctx: ToolCtx, name: string, args: unknown): Promis
     case 'get_cancellation_eligibility': {
       const o = await one(`select status from orders where id=$1`, [id]);
       const allowed = CANCELLABLE_FROM.CUSTOMER.has(o.status);
-      return { order_id: id, status: o.status, can_cancel: allowed, reason: allowed ? 'Orders can be cancelled until the restaurant marks them ready.' : `Orders in status ${o.status} can no longer be cancelled by the customer.` };
+      return { order_id: id, status: o.status, can_cancel: allowed, reason: allowed ? 'Orders can be cancelled until the restaurant marks them ready.' : `This order can no longer be cancelled, because ${TOO_LATE[o.status]}.` };
     }
     default:
       return { error: 'UNKNOWN_TOOL' };
