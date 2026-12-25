@@ -3,6 +3,7 @@ import { logger } from '../../lib/logger';
 import type { SseConn } from './sse';
 
 type Listener = (msg: string) => void;
+type Entry = { fn: Listener; onGap?: () => void };
 
 /**
  * One Redis subscriber connection per process, fanned out in memory to SSE
@@ -10,22 +11,33 @@ type Listener = (msg: string) => void;
  */
 export class Hub {
   private sub = createRedis('sub', { subscriber: true });
-  private channels = new Map<string, { listeners: Set<Listener>; subscribed: Promise<unknown> }>();
+  private channels = new Map<string, { listeners: Set<Entry>; subscribed: Promise<unknown> }>();
 
   constructor() {
     this.sub.on('message', (ch: string, msg: string) => {
-      for (const fn of this.channels.get(ch)?.listeners ?? []) {
+      for (const { fn } of this.channels.get(ch)?.listeners ?? []) {
         try { fn(msg); } catch (err) { logger.warn({ err }, 'listener failed'); }
       }
     });
-    // After a Redis restart ioredis resubscribes automatically (autoResubscribe).
+    // ioredis resubscribes by itself after a lost connection, but whatever was published meanwhile never arrived.
+    let connected = false;
+    this.sub.on('ready', () => { if (connected) void this.reportGap(); else connected = true; });
   }
 
-  async subscribe(ch: string, fn: Listener) {
+  private async reportGap() {
+    const all = [...this.channels.keys()];
+    if (!all.length) return;
+    try { await this.sub.subscribe(...all); } catch { return; } // lost again: the next connection reports it
+    for (const ch of all) for (const { onGap } of this.channels.get(ch)?.listeners ?? []) onGap?.();
+  }
+
+  /** onGap: the connection was lost and is back; messages may be missing. */
+  async subscribe(ch: string, fn: Listener, onGap?: () => void) {
     let c = this.channels.get(ch);
     if (!c) this.channels.set(ch, c = { listeners: new Set(), subscribed: this.sub.subscribe(ch) });
     const mine = c;
-    mine.listeners.add(fn);
+    const entry = { fn, onGap };
+    mine.listeners.add(entry);
     try {
       await mine.subscribed; // shared, so nobody is told they are listening before Redis has confirmed it
     } catch (err) {
@@ -33,7 +45,7 @@ export class Hub {
       throw err;
     }
     return async () => {
-      mine.listeners.delete(fn);
+      mine.listeners.delete(entry);
       if (mine.listeners.size || this.channels.get(ch) !== mine) return;
       this.channels.delete(ch);
       await this.sub.unsubscribe(ch).catch(() => undefined);
@@ -49,9 +61,9 @@ let hub: Hub | undefined;
 export const getHub = () => (hub ??= new Hub());
 
 /** Forward a channel to one SSE stream. If that is impossible, end the stream: clients reconnect, but would wait forever on a silent one. */
-export async function listen(sse: SseConn, ch: string, fn: Listener) {
+export async function listen(sse: SseConn, ch: string, fn: Listener, onGap?: () => void) {
   try {
-    const stop = await getHub().subscribe(ch, fn);
+    const stop = await getHub().subscribe(ch, fn, onGap);
     sse.onClose(() => { void stop(); });
     return true;
   } catch (err) {

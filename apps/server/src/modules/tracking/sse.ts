@@ -1,5 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { sseConnections } from '../../lib/metrics';
+import { config } from '../../config';
+import { AppError, overloaded } from '../../lib/errors';
+import { rateLimited, shedTotal, sseConnections } from '../../lib/metrics';
 
 const DROPPABLE = new Set(['rider_location', 'eta_updated', 'heartbeat']);
 const SOFT_LIMIT = 256 * 1024;   // start dropping coalescible events
@@ -12,8 +14,32 @@ export type SseConn = {
   closed: () => boolean;
 };
 
+// Open streams of this process, by account. A stream costs memory for as long as it is open, which a request rate cannot bound.
+const openBy = new Map<string, number>();
+let openTotal = 0;
+
+function takePlace(who: string) {
+  if (openTotal >= config.SSE_MAX_CONNECTIONS) {
+    shedTotal.inc({ reason: 'stream_limit' });
+    throw overloaded('Too many live streams are open. Retry shortly.', 5);
+  }
+  const mine = openBy.get(who) ?? 0;
+  if (mine >= config.SSE_MAX_PER_USER) {
+    rateLimited.inc({ bucket: 'streams' });
+    throw new AppError(429, 'TOO_MANY_STREAMS', 'This account has too many live streams open. Close one and retry.', { limit: config.SSE_MAX_PER_USER, retry_after_seconds: 5 }, { 'retry-after': '5' });
+  }
+  openTotal++;
+  openBy.set(who, mine + 1);
+  return () => {
+    openTotal--;
+    const left = openBy.get(who)! - 1;
+    if (left) openBy.set(who, left); else openBy.delete(who);
+  };
+}
+
 /** Open an SSE response with heartbeats and backpressure handling. */
 export function openSse(req: FastifyRequest, reply: FastifyReply, kind: string, heartbeatMs = 15_000): SseConn {
+  const leave = takePlace(req.actor?.id ?? req.ip);
   reply.hijack();
   const res = reply.raw;
   res.writeHead(200, {
@@ -32,6 +58,7 @@ export function openSse(req: FastifyRequest, reply: FastifyReply, kind: string, 
     closed = true;
     clearInterval(hb);
     clearTimeout(expiry);
+    leave();
     sseConnections.dec({ kind });
     for (const fn of closers) { try { fn(); } catch { /* ignore */ } }
     res.end();

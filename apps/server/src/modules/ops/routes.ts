@@ -3,12 +3,15 @@ import type { FastifyInstance } from 'fastify';
 import { Queue } from 'bullmq';
 import { pool, one } from '../../db/pool';
 import { config } from '../../config';
-import { doc, idParams, parse } from '../../lib/http';
+import { doc, idParams, num, parse } from '../../lib/http';
 import { notFound } from '../../lib/errors';
 import type { ProcessCounters } from '../../lib/metrics';
 import { instances } from '../../lib/instances';
+import { limited } from '../../lib/ratelimit';
+import { failedEvents, outboxHealth, retryFailed } from '../../lib/outbox';
 import { bullConnection, QUEUE } from '../../lib/queues';
-import { authenticate, requireRole } from '../auth/auth';
+import { actorOf, authenticate, requireRole } from '../auth/auth';
+import { freshSql } from '../dispatch/eligibility';
 import { cachedZones } from '../dispatch/surge';
 import { classifyActive, classifyOrder } from '../support/data';
 import { riderProfile } from '../riders/service';
@@ -21,8 +24,10 @@ import { workerHeartbeat } from './health';
 const handles = new Map<string, Queue>();
 const inspect = (name: string) => handles.get(name) ?? handles.set(name, new Queue(name, { connection: bullConnection() })).get(name)!;
 
+const EventsQuery = z.object({ limit: num(z.number().int().min(1).max(500)).default(100) });
+const EventId = z.object({ id: num(z.number().int().positive()) });
 const SLA_MIN = 45;
-const admin = [authenticate, requireRole('ADMIN')];
+const admin = [authenticate, requireRole('ADMIN'), limited('operations')];
 const Scope = z.object({ scope: z.enum(['all', 'real', 'eval', 'sim']).default('all') });
 
 /** SQL predicate on users.tag for the customer of an order (lets the dashboard hide test data). */
@@ -51,17 +56,18 @@ export async function opsRoutes(app: FastifyInstance) {
           avg(extract(epoch from assigned_at - ready_at)) filter (where assigned_at > now() - interval '30 minutes') avg_assign_s,
           percentile_cont(0.95) within group (order by extract(epoch from assigned_at - ready_at)) filter (where assigned_at > now() - interval '30 minutes') p95_assign_s,
           avg(extract(epoch from delivered_at - created_at)/60) filter (where delivered_at > now() - interval '2 hours') avg_delivery_min
-        from orders o where ${s}`, [SLA_MIN]),
+        from orders o where ${s}
+         and (status not in ('DELIVERED','CANCELLED') or updated_at > now() - interval '24 hours') -- finished longer ago: in none of the figures`, [SLA_MIN]),
       one(`select
-          count(*) filter (where r.status='ONLINE' and l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.load < r.capacity) available,
-          count(*) filter (where l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.load > 0) busy,
-          count(*) filter (where l.last_seen is null or l.last_seen <= clock_timestamp() - make_interval(secs => $1) or r.status='OFFLINE') offline,
-          count(*) total, coalesce(sum(r.load) filter (where l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.status='ONLINE'),0) used_slots, coalesce(sum(r.capacity) filter (where l.last_seen > clock_timestamp() - make_interval(secs => $1) and r.status='ONLINE'),0) online_slots
+          count(*) filter (where r.status='ONLINE' and ${freshSql('l', '$1')} and r.load < r.capacity) available,
+          count(*) filter (where ${freshSql('l', '$1')} and r.load > 0) busy,
+          count(*) filter (where l.rider_id is null or not ${freshSql('l', '$1')} or r.status='OFFLINE') offline,
+          count(*) total, coalesce(sum(r.load) filter (where ${freshSql('l', '$1')} and r.status='ONLINE'),0) used_slots, coalesce(sum(r.capacity) filter (where ${freshSql('l', '$1')} and r.status='ONLINE'),0) online_slots
         from riders r left join rider_locations l on l.rider_id=r.id`, [off]),
       one(`select count(*) filter (where status='PENDING') pending_offers,
                   count(*) filter (where status='EXPIRED' and responded_at > now() - interval '1 hour') expired_1h,
                   count(*) filter (where status='ACCEPTED' and responded_at > now() - interval '1 hour') accepted_1h
-             from dispatch_offers`),
+             from dispatch_offers where status='PENDING' or responded_at > now() - interval '1 hour'`),
     ]);
     const rate = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : null);
     return {
@@ -85,7 +91,7 @@ export async function opsRoutes(app: FastifyInstance) {
     const off = config.RIDER_OFFLINE_AFTER_SECONDS;
     const [riders, restaurants, orders, routes] = await Promise.all([
       pool.query(`select r.id, u.name, r.capacity, r.load, r.status availability, ST_Y(l.location::geometry) lat, ST_X(l.location::geometry) lng, l.heading, l.last_seen,
-                    (r.status='ONLINE' and l.last_seen > clock_timestamp() - make_interval(secs => $1)) online
+                    (r.status='ONLINE' and ${freshSql('l', '$1')}) online
                     from riders r join users u on u.id=r.id join rider_locations l on l.rider_id=r.id where ${tagFilter} and l.last_seen > now() - interval '30 minutes'`, [off]),
       pool.query(`select r.id, r.name, r.cuisine, ST_Y(r.location::geometry) lat, ST_X(r.location::geometry) lng from restaurants r join users u on u.id=r.id where ${tagFilter} limit 500`),
       pool.query(`select o.id, o.status, o.payment_status, o.rider_id, o.restaurant_id, o.total, o.created_at, o.ready_at, rs.name restaurant_name,
@@ -98,11 +104,20 @@ export async function opsRoutes(app: FastifyInstance) {
     return { riders: riders.rows, restaurants: restaurants.rows, orders: orders.rows, routes: routes.rows.map((r) => ({ ...r, geometry: r.geometry ? simplify(r.geometry, 8) : null })), zones: await cachedZones() };
   });
 
-  app.get('/api/ops/events', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Recent domain events (outbox log)', querystring: z.object({ limit: z.coerce.number().optional() }) }) }, async (req) => {
-    const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(500).default(100) }), req.query);
+  app.get('/api/ops/events', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Recent domain events (outbox log)', querystring: EventsQuery }) }, async (req) => {
+    const q = parse(EventsQuery, req.query);
     const r = await pool.query(`select id, topic, payload, created_at from outbox order by id desc limit $1`, [q.limit]);
     return { events: r.rows };
   });
+
+  app.get('/api/ops/outbox/failed', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Events that could not be published after all attempts, with the reason and how many later events wait behind each', querystring: EventsQuery }) }, async (req) =>
+    ({ events: await failedEvents(parse(EventsQuery, req.query).limit) }));
+
+  app.post('/api/ops/outbox/retry', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Send all failed events again (up to 500, oldest first)', description: 'Each gets another 10 attempts. Order per order is kept, consumers ignore duplicates, and every retry is written to the audit log.' }) }, async (req, reply) =>
+    reply.code(202).send({ retried: await retryFailed(actorOf(req).id) }));
+
+  app.post('/api/ops/outbox/:id/retry', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Send one failed event again', params: EventId }) }, async (req, reply) =>
+    reply.code(202).send({ retried: await retryFailed(actorOf(req).id, parse(EventId, req.params).id) }));
 
   app.get('/api/ops/zones', { preHandler: admin, schema: doc({ tags: ['Operations'], summary: 'Surge zones: demand/supply per H3 cell with explanations' }) }, async () => ({ zones: await cachedZones() }));
 
@@ -148,7 +163,7 @@ export async function opsRoutes(app: FastifyInstance) {
       (queues[name] as any).recent_failures = failed.map((j) => ({ id: j.id, name: j.name, reason: j.failedReason?.slice(0, 200), attempts: j.attemptsMade }));
     }
     const [outbox, rejections, apis] = await Promise.all([
-      one(`select count(*) filter (where published_at is null) backlog, max(extract(epoch from now() - created_at)) filter (where published_at is null) oldest_s from outbox`),
+      outboxHealth(),
       pool.query(`select reason, count(*) n, max(created_at) last_at from payment_rejections where created_at > now() - interval '24 hours' group by reason order by n desc`),
       instances('api'),
     ]);
@@ -157,7 +172,7 @@ export async function opsRoutes(app: FastifyInstance) {
     return {
       worker: await workerHeartbeat(),
       queues,
-      outbox: { backlog: outbox.backlog, oldest_unpublished_s: outbox.oldest_s == null ? null : Math.round(outbox.oldest_s) },
+      outbox,
       payment_rejections_24h: rejections.rows,
       api_process: {
         requests: sum('requests'), avg_latency_ms: sum('requests') ? Math.round((sum('latency_ms_total') / sum('requests')) * 10) / 10 : null,

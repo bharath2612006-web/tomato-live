@@ -9,7 +9,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Table, pixel, proportional } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Check } from "@/components/common/check";
 import { Leaf } from "@/components/common/leaf";
@@ -19,6 +19,7 @@ import { Stamp, Ticket, TicketPart } from "@/components/common/ticket";
 import { OpsShell } from "@/components/shell/ops-shell";
 import { API_URL, api } from "@/lib/api";
 import { ago, num, sentence } from "@/lib/format";
+import { useNotify } from "@/lib/notify";
 import { useRoleSession } from "@/lib/session";
 
 const COMPONENTS: Record<string, string> = { api: "API", database: "PostgreSQL", redis: "Redis", worker: "Dispatch worker", routing: "Road routing" };
@@ -41,9 +42,15 @@ type Instance = { id: string; type: string; status: string; age_s: number | null
 
 export default function SystemPage() {
   const token = useRoleSession("ADMIN").session!.token;
+  const notify = useNotify();
   const health = useQuery({ queryKey: ["health-full"], queryFn: () => fetch(`${API_URL}/health`).then((r) => r.json()), refetchInterval: 4000 });
   const sys = useQuery({ queryKey: ["ops-system"], queryFn: () => api("/api/ops/system", { token }), refetchInterval: 4000 });
   const inv = useQuery({ queryKey: ["ops-invariants"], queryFn: () => api("/api/ops/invariants", { token }), refetchInterval: 15_000 });
+  const retry = useMutation({
+    mutationFn: () => api("/api/ops/outbox/retry", { token, method: "POST" }),
+    onError: (e) => notify.error(e),
+    onSettled: () => sys.refetch(),
+  });
   const h = health.data;
   const s = sys.data;
 
@@ -110,6 +117,8 @@ export default function SystemPage() {
                 <Line label="Rate-limited requests" value={num(s.api_process.rate_limited)} />
                 <Line label="Events waiting to be published" value={num(s.outbox.backlog)} />
                 <Line label="Oldest waiting event" value={s.outbox.oldest_unpublished_s == null ? "–" : `${s.outbox.oldest_unpublished_s} s`} />
+                <Line label="Events that could not be published" value={s.outbox.held_back ? `${num(s.outbox.failed)}, holding back ${num(s.outbox.held_back)}` : num(s.outbox.failed)} />
+                {s.outbox.failed > 0 && <Button size="sm" label="Publish them again" isLoading={retry.isPending} onClick={() => retry.mutate()} />}
                 <Text type="supporting">Totals of all running API processes since each one started. Prometheus series are at <Link href={`${API_URL}/metrics`} target="_blank">/metrics</Link>.</Text>
               </VStack>
             )}

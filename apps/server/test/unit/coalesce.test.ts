@@ -61,6 +61,6 @@ describe('outbox publishBatch', () => {
   it('a failure holds back only the later events of the same order', async () => {
     const { done, failed } = await publishBatch([row(1, 'a'), row(2, 'a'), row(3, 'b'), row(4, 'a')], async (e) => { if (e.data.id === 2) throw new Error('redis down'); });
     expect(done.sort()).toEqual([1, 3]);
-    expect(failed).toEqual([2]); // 4 stays unpublished and unattempted, so it cannot overtake 2
+    expect(failed.map((f) => f.id)).toEqual([2]); // 4 stays unpublished and unattempted, so it cannot overtake 2
   });
 });

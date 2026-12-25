@@ -1,12 +1,14 @@
 import { z } from 'zod';
 import { pool, one, withTx } from '../../db/pool';
 import { AppError, notFound } from '../../lib/errors';
+import { Lat, Lng, num } from '../../lib/http';
 import { emit } from '../../lib/outbox';
 import { redis } from '../../lib/redis';
 import { locationPings, offersTotal } from '../../lib/metrics';
 import { config } from '../../config';
 import { enqueueKick } from '../../lib/queues';
 import { closePendingOffers } from '../dispatch/capacity';
+import { freshSql, positionTimeSql, whyUnavailable } from '../dispatch/eligibility';
 import { CH, activeOrdersFor, fanOutLocation } from '../tracking/live';
 import { legsBetween, pathThrough } from '../../lib/routing';
 import { planRoute } from '../dispatch/route-planner';
@@ -20,50 +22,62 @@ export const LocationBody = z.preprocess(
     return {
       lat: at.lat ?? at.latitude,
       lng: at.lng ?? at.lon ?? at.longitude,
-      heading: v.heading ?? v.bearing,
-      speed: v.speed ?? v.speed_mps,
-      accuracy: v.accuracy ?? v.accuracy_m,
+      // Phones send null for what they do not know; that is the same as leaving it out.
+      heading: v.heading ?? v.bearing ?? undefined,
+      speed: v.speed ?? v.speed_mps ?? undefined,
+      accuracy: v.accuracy ?? v.accuracy_m ?? undefined,
       recorded_at: ts,
     };
   },
   z.object({
-    lat: z.coerce.number().min(-90).max(90),
-    lng: z.coerce.number().min(-180).max(180),
-    heading: z.coerce.number().min(0).max(360).optional(),
-    speed: z.coerce.number().min(0).max(100).optional(),
-    accuracy: z.coerce.number().min(0).max(10_000).optional(),
+    lat: Lat,
+    lng: Lng,
+    heading: num(z.number().min(0).max(360)).optional(),
+    speed: num(z.number().min(0).max(100)).optional(),
+    accuracy: num(z.number().min(0).max(10_000)).optional(),
     recorded_at: z.union([z.number(), z.string()]).optional(),
   }),
 );
 export type LocationInput = z.infer<typeof LocationBody>;
 
-function clientTime(v: number | string | undefined, now: number) {
+const MAX_MS = 8.64e15; // the last moment JavaScript can represent; PostgreSQL reaches further
+
+/** The device's clock as sent, in ms. Checked here because one impossible time would fail a whole batch of pings. */
+function deviceTime(v: number | string | undefined, now: number) {
   if (v === undefined) return now;
   let ms: number;
   if (typeof v === 'number') ms = v < 1e12 ? v * 1000 : v;            // seconds or millis
   else ms = /^\d+$/.test(v) ? Number(v) * (v.length <= 10 ? 1000 : 1) : Date.parse(v);
-  if (!Number.isFinite(ms)) throw new AppError(400, 'VALIDATION_ERROR', 'recorded_at must be an ISO timestamp or epoch.');
-  return Math.min(ms, now + 5_000); // never trust a device clock in the future
+  if (!(ms >= 0 && ms <= MAX_MS)) throw new AppError(400, 'VALIDATION_ERROR', 'recorded_at must be an ISO timestamp or an epoch time in seconds or milliseconds, from 1970 on.');
+  return ms;
 }
 
 /**
  * One row per rider, GiST-indexed, written in batches (location-writer.ts). Older fixes (by device
  * time) never overwrite newer ones, but still refresh last_seen (server time), because they prove
- * the rider is connected.
+ * the rider is connected. Only a new fix refreshes position_at, and new orders need both.
  */
 export async function ingestLocation(riderId: string, body: LocationInput) {
   const now = Date.now();
-  const recordedAt = clientTime(body.recorded_at, now);
-  const { applied, prevSeen, lastSeen } = await writeLocation(riderId, {
-    lat: body.lat, lng: body.lng, heading: body.heading ?? null, speed: body.speed ?? null, accuracy: body.accuracy ?? null, recordedAt,
+  const sent = deviceTime(body.recorded_at, now);
+  const recordedAt = Math.min(sent, now + 5_000); // never trust a device clock in the future
+  const w = await writeLocation(riderId, {
+    lat: body.lat, lng: body.lng, heading: body.heading ?? null, speed: body.speed ?? null, accuracy: body.accuracy ?? null, recordedAt, deviceTime: sent,
   });
-  const cameOnline = !prevSeen || (lastSeen.getTime() - prevSeen.getTime()) / 1000 > config.RIDER_OFFLINE_AFTER_SECONDS;
-  locationPings.inc({ result: applied ? 'applied' : 'out_of_order' });
+  const recent = (t: Date | null) => !!t && (w.lastSeen.getTime() - t.getTime()) / 1000 <= config.RIDER_OFFLINE_AFTER_SECONDS;
+  const fresh = recent(w.positionAt);
+  const online = w.available && fresh;
+  const cameOnline = online && !(recent(w.prevSeen) && recent(w.prevPositionAt));
+  locationPings.inc({ result: !w.applied ? 'out_of_order' : w.newFix ? 'applied' : 'repeated' });
 
   // Fan-out (tracking SSE + ETA) happens off the request path, newest fix per rider.
-  if (applied) fanOutLocation(riderId, { lat: body.lat, lng: body.lng, heading: body.heading ?? null, speed: body.speed ?? null, recorded_at: new Date(recordedAt).toISOString() });
+  if (w.applied && w.newFix) fanOutLocation(riderId, { lat: body.lat, lng: body.lng, heading: body.heading ?? null, speed: body.speed ?? null, recorded_at: new Date(recordedAt).toISOString(), server_time: w.positionAt.toISOString(), seq: w.seq });
   if (cameOnline) enqueueKick(riderId).catch(() => undefined);
-  return { accepted: true, applied, online: true, came_online: cameOnline, server_time: lastSeen.toISOString(), ...(applied ? {} : { note: 'older than the last stored fix; location kept, last_seen refreshed' }) };
+  const note = !w.applied ? 'older than the last stored fix; location kept, last_seen refreshed' : fresh ? undefined : 'the same fix as before; send a new position to receive orders';
+  return {
+    accepted: true, applied: w.applied, online, connected: true, availability: w.available ? 'ONLINE' : 'OFFLINE', gps: fresh ? 'fresh' : 'stale',
+    came_online: cameOnline, server_time: w.lastSeen.toISOString(), ...(note ? { note } : {}),
+  };
 }
 
 export async function setAvailability(riderId: string, online: boolean) {
@@ -96,15 +110,16 @@ export async function listOffers(riderId: string) {
 
 /**
  * ACCEPT. All checks happen in one transaction after taking locks in the
- * global order (order row -> offer row), and the deciding expiry check is part of
+ * global order (order row -> offer row -> rider row), and the deciding expiry check is part of
  * the UPDATE that accepts, with clock_timestamp() read AFTER the locks are held, so
  * time spent waiting for a lock can never sneak a late acceptance through (INVARIANT 8).
+ * A refusal that closes the offer is returned, not thrown, so the clean-up commits before the error is sent.
  */
 export async function acceptOffer(riderId: string, offerId: string) {
   const head = await one(`select order_id, rider_id from dispatch_offers where id=$1`, [offerId]);
   if (!head || head.rider_id !== riderId) throw new AppError(404, 'OFFER_NOT_FOUND', 'Offer not found for this rider.');
 
-  type Outcome = { ok: true; already?: boolean; result: any } | { ok: false; status: number; code: string; message: string };
+  type Outcome = { ok: true; already?: boolean; result: any } | { ok: false; status: number; code: string; message: string; details?: object };
   const out: Outcome = await withTx(async (tx) => {
     const o = (await tx.query(`select id, status, rider_id, customer_id, restaurant_id from orders where id=$1 for update`, [head.order_id])).rows[0];
     const off = (await tx.query(
@@ -135,6 +150,20 @@ export async function acceptOffer(riderId: string, offerId: string) {
       return { ok: false, status: 409, code: 'ORDER_NOT_AVAILABLE', message: `Order is ${o.status}${o.rider_id ? ' and already assigned' : ''}.` };
     }
 
+    // The rider may have gone offline or silent since the offer was made. The offer is closed as CANCELLED,
+    // not REJECTED: they did not refuse the order and may be asked again once they are back.
+    const unavailable = await whyUnavailable(tx, riderId);
+    if (unavailable) {
+      await closePendingOffers(tx, o.id, 'CANCELLED', { offerId });
+      await tx.query(`insert into dispatch_events(order_id, rider_id, offer_id, type, details) values ($1,$2,$3,'offer_cancelled',$4)`, [o.id, riderId, offerId, JSON.stringify({ by: 'accept', reason: unavailable })]);
+      await tx.query(`update orders set next_dispatch_at = clock_timestamp() where id=$1`, [o.id]);
+      await emit(tx, { type: 'offer.cancelled', order_id: o.id, rider_id: riderId, data: { offer_id: offerId, reason: `rider_${unavailable}`, redispatch: true } });
+      return {
+        ok: false, status: 409, code: 'RIDER_NOT_AVAILABLE', details: { reason: unavailable },
+        message: unavailable === 'offline' ? 'You are offline. Go online to accept orders.' : `No location received for over ${config.RIDER_OFFLINE_AFTER_SECONDS} seconds. Send your location to accept orders.`,
+      };
+    }
+
     // Convert the reservation into an assignment (load unchanged).
     // The deadline is judged and recorded with ONE clock reading, taken while both locks are held:
     // an accept landing exactly on expires_at is either in time or late, never both.
@@ -156,7 +185,7 @@ export async function acceptOffer(riderId: string, offerId: string) {
 
   if (!out.ok) {
     offersTotal.inc({ outcome: out.code === 'OFFER_EXPIRED' ? 'late_accept' : 'accept_rejected' });
-    throw new AppError(out.status, out.code, out.message, { offer_id: offerId });
+    throw new AppError(out.status, out.code, out.message, { offer_id: offerId, ...out.details });
   }
   if (!out.already) offersTotal.inc({ outcome: 'accepted' });
   return { ...out.result, idempotent_replay: !!out.already };
@@ -182,8 +211,8 @@ export async function rejectOffer(riderId: string, offerId: string, reason?: str
 export async function riderProfile(riderId: string) {
   const r = await one(
     `select r.id, u.name, u.phone, r.capacity, r.load, r.vehicle, r.status,
-            ST_Y(l.location::geometry) lat, ST_X(l.location::geometry) lng, l.heading, l.last_seen, l.recorded_at,
-            (l.last_seen > clock_timestamp() - make_interval(secs => $2)) fresh
+            ST_Y(l.location::geometry) lat, ST_X(l.location::geometry) lng, l.heading, l.last_seen, ${positionTimeSql('l')} position_at, l.recorded_at,
+            (l.last_seen > clock_timestamp() - make_interval(secs => $2)) connected, ${freshSql('l', '$2')} fresh
        from riders r join users u on u.id=r.id left join rider_locations l on l.rider_id=r.id where r.id=$1`,
     [riderId, config.RIDER_OFFLINE_AFTER_SECONDS],
   );
@@ -195,12 +224,12 @@ export async function riderProfile(riderId: string) {
        from rider_assignments a join orders o on o.id=a.order_id join restaurants rs on rs.id=o.restaurant_id
       where a.rider_id=$1 and a.status='ACTIVE' order by a.created_at`, [riderId],
   )).rows;
-  const stats = await one(`select count(*) filter (where status='COMPLETED') delivered, count(*) filter (where status='COMPLETED' and released_at > now() - interval '24 hours') delivered_today from rider_assignments where rider_id=$1`, [riderId]);
+  const stats = await one(`select count(*) delivered, count(*) filter (where released_at > now() - interval '24 hours') delivered_today from rider_assignments where rider_id=$1 and status='COMPLETED'`, [riderId]);
   const route = await one(`select stops, total_distance_m, batched, extra_distance_m, basis, geometry, updated_at from rider_routes where rider_id=$1`, [riderId]);
   return {
     id: r.id, name: r.name, capacity: r.capacity, load: r.load, vehicle: r.vehicle, availability: r.status,
-    online: r.status === 'ONLINE' && !!r.fresh,
-    location: r.lat != null ? { lat: r.lat, lng: r.lng, heading: r.heading, last_seen: r.last_seen, recorded_at: r.recorded_at } : null,
+    online: r.status === 'ONLINE' && !!r.fresh, connected: !!r.connected, gps: r.lat == null ? 'unknown' : r.fresh ? 'fresh' : 'stale',
+    location: r.lat != null ? { lat: r.lat, lng: r.lng, heading: r.heading, last_seen: r.last_seen, position_at: r.position_at, recorded_at: r.recorded_at } : null,
     active_orders: active.map((a) => ({ id: a.id, status: a.status, total: a.total, restaurant_name: a.restaurant_name, dropoff_address: a.dropoff_address, pickup: { lat: a.pickup_lat, lng: a.pickup_lng }, dropoff: { lat: a.dropoff_lat, lng: a.dropoff_lng }, assigned_at: a.assigned_at })),
     route: route ?? null,
     stats: { delivered: stats?.delivered ?? 0, delivered_today: stats?.delivered_today ?? 0 },

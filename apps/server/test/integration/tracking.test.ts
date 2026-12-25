@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { api, actors, dispatch, expectStatus, getApp, pay, placeOrder, readyOrder, uniqueCenter } from '../helpers';
+import { api, actors, dispatch, expectStatus, getApp, openStream, pay, placeOrder, readyOrder, uniqueCenter } from '../helpers';
 import { drainOutbox } from '../../src/worker/relay';
 import { signToken } from '../../src/modules/auth/auth';
 
@@ -12,45 +12,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await (await getApp()).close(); });
 
-type Ev = { id?: string; event: string; data: any };
-/** Minimal SSE client over fetch (what the browser app uses too). */
-function subscribe(path: string, token: string, headers: Record<string, string> = {}) {
-  const events: Ev[] = [];
-  const ctrl = new AbortController();
-  const ready = (async () => {
-    const res = await fetch(base + path, { headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream', ...headers }, signal: ctrl.signal });
-    return res;
-  })();
-  const pump = ready.then(async (res) => {
-    const reader = res.body!.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-          const ev: Ev = { event: 'message', data: null };
-          for (const line of chunk.split('\n')) {
-            if (line.startsWith('id: ')) ev.id = line.slice(4);
-            else if (line.startsWith('event: ')) ev.event = line.slice(7);
-            else if (line.startsWith('data: ')) ev.data = JSON.parse(line.slice(6));
-          }
-          if (ev.data !== null) events.push(ev);
-        }
-      }
-    } catch { /* aborted */ }
-  });
-  const waitFor = async (pred: (e: Ev) => boolean, ms = 5000) => {
-    const end = Date.now() + ms;
-    while (Date.now() < end) { const e = events.find(pred); if (e) return e; await new Promise((r) => setTimeout(r, 25)); }
-    throw new Error(`timeout waiting for event; got ${events.map((e) => e.event).join(',')}`);
-  };
-  return { events, ready, waitFor, close: () => { ctrl.abort(); return pump; } };
-}
+const subscribe = (path: string, token: string, headers?: Record<string, string>) => openStream(base, path, token, headers);
 
 describe('live tracking over SSE', () => {
   it('requires auth and ownership before streaming', async () => {

@@ -1,11 +1,23 @@
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../../db/pool';
 import { redis } from '../../lib/redis';
+import client from 'prom-client';
 import { registry } from '../../lib/metrics';
+import { outboxHealth } from '../../lib/outbox';
 import { config } from '../../config';
+import { llmEnabled } from '../support/llm';
 import { routingStatus } from '../../lib/routing';
 import { AppError } from '../../lib/errors';
 import { instanceId, instances } from '../../lib/instances';
+
+new client.Gauge({
+  name: 'tomato_outbox_events', help: 'Unpublished events: waiting, retrying, failed (need an administrator), held_back (behind a failed one)', labelNames: ['state'], registers: [registry],
+  async collect() {
+    const o = await outboxHealth().catch(() => null); // no value is better than a wrong one
+    this.reset();
+    if (o) for (const [state, n] of Object.entries({ waiting: o.backlog - o.retrying, retrying: o.retrying, failed: o.failed, held_back: o.held_back })) this.set({ state }, n);
+  },
+});
 
 async function check<T>(fn: () => Promise<T>) {
   const t = performance.now();
@@ -41,7 +53,7 @@ export async function healthRoutes(app: FastifyInstance) {
       status: ok ? (worker.status === 'up' ? 'ok' : 'degraded') : 'down',
       version: '1.0.0', uptime_s: Math.round(process.uptime()),
       components: { api: { status: 'up', instance: instanceId }, database: db, redis: rd, worker, routing: { status: routingStatus() } },
-      features: { eval_endpoints: config.ENABLE_EVAL_ENDPOINTS, batching: config.BATCHING_ENABLED, surge: config.SURGE_ENABLED, rate_limit: config.RATE_LIMIT_ENABLED, llm: config.LLM_PROVIDER !== 'none' && !!config.LLM_API_KEY },
+      features: { eval_endpoints: config.ENABLE_EVAL_ENDPOINTS, batching: config.BATCHING_ENABLED, surge: config.SURGE_ENABLED, rate_limit: config.RATE_LIMIT_ENABLED, llm: llmEnabled() },
     };
   });
 

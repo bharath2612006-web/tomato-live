@@ -34,7 +34,8 @@ export type Eta = {
 };
 
 const FIND_RIDER_ALLOWANCE_MIN = 3;
-const STALE_AFTER_S = 20;
+/** Seconds after which a position is no longer precise. */
+export const staleAfter = () => Math.min(20, config.RIDER_OFFLINE_AFTER_SECONDS / 3);
 
 /** ETA from real data only. When inputs are insufficient it returns null rather than guessing. */
 export function computeEta(i: EtaInput): Eta {
@@ -70,14 +71,16 @@ export function computeEta(i: EtaInput): Eta {
   }
 
   const age = Math.max(0, (now - new Date(i.rider.last_seen).getTime()) / 1000);
-  const stale = age > STALE_AFTER_S;
+  const stale = age > staleAfter();
   const offline = age > config.RIDER_OFFLINE_AFTER_SECONDS;
   const pickedUp = i.status === 'PICKED_UP';
+  const others = i.co_jobs?.length ?? 0;
+  const batched = others > 0;
   if (offline) {
     // No ping for longer than the offline threshold: any number would be invented.
     return make(pickedUp ? 'TO_CUSTOMER' : 'TO_RESTAURANT', null, null, 'none',
       `Rider's location has not updated for ${humanAge(age)} (offline after ${config.RIDER_OFFLINE_AFTER_SECONDS} s), so no reliable ETA can be given.`,
-      { location_age_s: Math.round(age), stale_location: true });
+      { location_age_s: Math.round(age), stale_location: true, batched });
   }
   const me: Job = { order_id: i.order_id, pickup: i.pickup, dropoff: i.dropoff, picked: pickedUp };
   const jobs = [me, ...(i.co_jobs ?? [])];
@@ -88,8 +91,7 @@ export function computeEta(i: EtaInput): Eta {
   // A stale fix means the rider has probably moved on; pad rather than pretend precision.
   if (stale) minutes += Math.min(age / 60, 5) * 0.5;
   const confidence: Eta['confidence'] = stale ? 'medium' : 'high';
-  const batched = jobs.length > 1;
-  const note = `${pickedUp ? 'Rider heading to you' : 'Rider heading to the restaurant'}${batched ? ` (route shared with ${jobs.length - 1} other order${jobs.length > 2 ? 's' : ''})` : ''}; ${(remaining / 1000).toFixed(1)} km remaining (${by}) at ~${config.AVG_SPEED_KMPH} km/h${stale ? `; last location ${Math.round(age)} s old` : ''}.`;
+  const note = `${pickedUp ? 'Rider has your order' : 'Rider assigned, pickup pending'}${batched ? ` (trip shared with ${others} other order${others > 1 ? 's' : ''}, so the rider may make another stop)` : ''}; ${(remaining / 1000).toFixed(1)} km remaining (${by}) at ~${config.AVG_SPEED_KMPH} km/h${stale ? `; last location ${Math.round(age)} s old` : ''}.`;
   return make(pickedUp ? 'TO_CUSTOMER' : 'TO_RESTAURANT', minutes, remaining, confidence, note, {
     location_age_s: Math.round(age), stale_location: stale, batched,
   });

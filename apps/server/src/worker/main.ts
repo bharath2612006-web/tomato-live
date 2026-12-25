@@ -3,30 +3,38 @@ import { Worker } from 'bullmq';
 import { config } from '../config';
 import { logger } from '../lib/logger';
 import { beat, claimTick, instanceId, signOff } from '../lib/instances';
-import { closePools, pool } from '../db/pool';
+import { closePools } from '../db/pool';
 import { redis } from '../lib/redis';
 import { bullConnection, enqueueDispatch, QUEUE } from '../lib/queues';
 import { dispatchDuration } from '../lib/metrics';
 import { dispatchOrder, dueOrders, expireOffer, expireOverdueOffers, reconsiderNear, releaseSilentRiders } from '../modules/dispatch/engine';
-import { CH } from '../modules/tracking/live';
 import { computeZones } from '../modules/dispatch/surge';
 import { drainOutbox, listenOutbox, relayPollMs } from './relay';
+import { Recent, runtimeStats } from '../lib/runtime-stats';
+import { prune } from './retention';
+import { announceSilentRiders } from './silence';
 
 const id = instanceId;
 const stats = { dispatched: 0, no_rider: 0, gave_up: 0, skipped: 0, unassigned: 0, expired_by_sweeper: 0, swept: 0, started_at: new Date().toISOString() };
 
+/** From the moment a job could run until a worker picked it up. Retries are left out: their wait is intended. */
+const queueLag = new Recent();
+const report = () => beat('worker', { ...stats, runtime: { ...runtimeStats(), queue_lag_ms: queueLag.summary() } });
+
+// drainDelay: an idle worker is woken by a message; if that is lost, it looks for itself after 1 s (BullMQ's default is 5 s).
 const dispatchWorker = new Worker(QUEUE.dispatch, async (job) => {
   if (job.name === 'kick') {
     const ids = await reconsiderNear(job.data.riderId);
     for (const o of ids) await enqueueDispatch(o, 'capacity_available');
     return { reconsidered: ids.length };
   }
+  if (!job.attemptsStarted || job.attemptsStarted === 1) queueLag.add(Math.max(0, Date.now() - job.timestamp - (job.delay ?? 0)));
   const t = performance.now();
   const res = await dispatchOrder(job.data.orderId, job.data.reason);
   dispatchDuration.observe({ result: res.result }, (performance.now() - t) / 1000);
   if (res.result === 'offered') stats.dispatched++; else if (res.result === 'no_rider') stats.no_rider++; else if (res.result === 'gave_up') stats.gave_up++; else stats.skipped++;
   return res;
-}, { connection: bullConnection(), concurrency: config.DISPATCH_CONCURRENCY });
+}, { connection: bullConnection(), concurrency: config.DISPATCH_CONCURRENCY, drainDelay: 1 });
 
 const expiryWorker = new Worker(QUEUE.expiry, async (job) => ({ expired: await expireOffer(job.data.offerId, 'timer') }), {
   connection: bullConnection(), concurrency: 8,
@@ -58,26 +66,15 @@ const timers = [
     stats.swept += due.length;
   }),
   every(5000, 'zones', async () => { if (await claimTick('zones', 5000)) await computeZones(); }),
-  every(5000, 'heartbeat', () => beat('worker', stats)),
+  every(5000, 'heartbeat', report),
   every(5000, 'silent-riders', async () => { if (await claimTick('silent-riders', 5000)) stats.unassigned += (await releaseSilentRiders()).length; }),
-  every(5000, 'offline', async () => {
-    if (!(await claimTick('offline', 5000))) return;
-    // Announce riders that just crossed the offline threshold (UI only; eligibility is computed from last_seen at query time).
-    const r = await pool.query(`select rider_id from rider_locations where last_seen between clock_timestamp() - make_interval(secs => $1 + 5) and clock_timestamp() - make_interval(secs => $1)`, [config.RIDER_OFFLINE_AFTER_SECONDS]);
-    for (const row of r.rows) await redis.publish(CH.ops, JSON.stringify({ event: 'rider_offline', data: { rider_id: row.rider_id } }));
-  }),
-  every(10 * 60_000, 'retention', async () => {
-    await pool.query(`delete from outbox where published_at < now() - interval '24 hours'`);
-    await pool.query(`delete from dispatch_events where created_at < now() - interval '7 days'`);
-    await pool.query(`delete from auth_sessions where expires_at < now() or revoked_at < now() - interval '7 days'`);
-    await pool.query(`delete from idempotency_keys where expires_at < now()`);
-    await pool.query(`delete from payment_rejections where created_at < now() - interval '7 days'`);
-  }),
+  every(5000, 'offline', async () => { if (await claimTick('offline', 5000)) await announceSilentRiders(); }),
+  every(10 * 60_000, 'retention', prune),
 ];
 
 const unlisten = await listenOutbox();
 await drainOutbox();
-await beat('worker', stats).catch(() => undefined);
+await report().catch(() => undefined);
 logger.info({ id, concurrency: config.DISPATCH_CONCURRENCY }, 'worker started');
 
 let stopping = false;

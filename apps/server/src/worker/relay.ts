@@ -5,7 +5,7 @@ import { logger } from '../lib/logger';
 import { config } from '../config';
 import { Coalescer } from '../lib/coalesce';
 import { enqueueDispatch, enqueueKick, expiryQueue } from '../lib/queues';
-import { CH, orderStreamKey } from '../modules/tracking/live';
+import { CH, orderStreamKey, publishToOrder } from '../modules/tracking/live';
 import { publishOrderEta } from '../modules/tracking/snapshot';
 import { recomputeRoute } from './routes';
 
@@ -52,7 +52,7 @@ const routeRefresh = new Coalescer<string, boolean>({
 });
 export const derivedIdle = () => Promise.all([etaRefresh.idle(), routeRefresh.idle()]);
 
-async function publish(e: Ev) {
+async function publish(e: Ev, seq: number) {
   const w = wireName(e);
   const data = { order_id: e.order_id, rider_id: e.rider_id, at: e.at, ...(e.data ?? {}) };
   if (e.order_id && w.order) {
@@ -60,12 +60,12 @@ async function publish(e: Ev) {
     const key = orderStreamKey(e.order_id);
     // The customer learns who the rider is on assignment, not who was merely asked.
     const seen = e.type.startsWith('offer.') ? { ...data, rider_id: undefined } : data;
-    const id = await redis.xadd(key, 'MAXLEN', '~', '200', '*', 'event', w.order, 'data', JSON.stringify(seen));
+    await redis.xadd(key, 'MAXLEN', '~', '200', '*', 'event', w.order, 'data', JSON.stringify(seen), 'seq', seq);
     await redis.expire(key, 24 * 3600);
     // Stage changed: give the customer a fresh ETA soon (best effort; pings refresh it too). Pushed in the
     // same tick as the status event, so an ETA for the previous stage can never be published after it.
     if (STAGE_EVENTS.has(e.type)) etaRefresh.push(e.order_id, true);
-    await redis.publish(CH.order(e.order_id), JSON.stringify({ id, event: w.order, data: seen }));
+    await publishToOrder(e.order_id, { seq, event: w.order, data: seen });
   }
   if (w.actor) {
     const audience = new Set<string>();
@@ -92,6 +92,10 @@ async function react(e: Ev) {
     case 'offer.rejected':
       await enqueueDispatch(e.order_id!, e.type);
       break;
+    case 'offer.cancelled':
+      // Also sent when the order itself was cancelled; only a refused accept needs a new search.
+      if (e.data?.redispatch) await enqueueDispatch(e.order_id!, e.type);
+      break;
     case 'rider.capacity_freed':
       await enqueueKick(e.rider_id!);
       break;
@@ -111,8 +115,16 @@ async function react(e: Ev) {
 const RELAY_LOCK = 727275;
 const BATCH = 200;
 const PARALLEL_GROUPS = 16;
+export const MAX_ATTEMPTS = 10;
+const MAX_WAIT_S = 60;
+const OUTAGE_PAUSE_MS = 1000;
 let draining = false;
 let again = false;
+let pausedUntil = 0;
+
+/** Redis is away or takes no writes. Says nothing about the event that happened to be sent. */
+const isOutage = (err: any) => err?.name === 'MaxRetriesPerRequestError'
+  || /^(OOM|READONLY|LOADING|MISCONF|MASTERDOWN|NOREPLICAS|CLUSTERDOWN)\b|connection is closed|stream isn't writeable|command timed out|ECONNRE|ETIMEDOUT|EPIPE/i.test(err?.message ?? '');
 
 /**
  * Drain the outbox: lock a batch, publish, mark published.
@@ -122,27 +134,49 @@ let again = false;
  * next worker takes over), and within a batch each order's events are published one after another.
  * Different orders are independent and run in parallel.
  *
+ * Failures: an event that fails is tried again after 1, 2, 4 ... 60 s. After MAX_ATTEMPTS it is parked as failed
+ * until an administrator sends it again. Until it is published, later events of the same order wait. While
+ * Redis is away nothing is counted as an attempt.
+ *
  * Delivery is at-least-once: a crash between publish and commit re-publishes, and every consumer
  * is idempotent.
  */
 export async function drainOutbox() {
   if (draining) { again = true; return; }
+  if (Date.now() < pausedUntil) return;
   draining = true;
   try {
     do {
       again = false;
       const full = await withTx(async (tx) => {
         if (!(await tx.query(`select pg_try_advisory_xact_lock($1) ok`, [RELAY_LOCK])).rows[0].ok) return false;
-        const rows = (await tx.query(`select id, payload from outbox where published_at is null order by id limit $1 for update skip locked`, [BATCH])).rows as OutboxRow[];
+        const rows = (await tx.query(
+          `select o.id, o.payload from outbox o
+            where o.published_at is null and o.failed_at is null and (o.next_attempt_at is null or o.next_attempt_at <= clock_timestamp())
+              and not exists (select 1 from outbox p where p.aggregate_id = o.aggregate_id and p.id < o.id
+                                 and p.published_at is null and p.attempts > 0 and (p.failed_at is not null or p.next_attempt_at > clock_timestamp()))
+            order by o.id limit $1 for update of o skip locked`, [BATCH])).rows as OutboxRow[];
         if (!rows.length) return false;
-        const { done, failed } = await publishBatch(rows, async (e) => { await publish(e); await react(e); });
+        const { done, failed } = await publishBatch(rows, async (e, id) => { await publish(e, id); await react(e); });
         if (done.length) await tx.query(`update outbox set published_at = clock_timestamp() where id = any($1::bigint[])`, [done]);
-        // Retry on the next drain; after 10 attempts park it (visible in ops via attempts).
-        if (failed.length) await tx.query(`update outbox set attempts = attempts + 1, published_at = case when attempts + 1 >= 10 then clock_timestamp() end where id = any($1::bigint[])`, [failed]);
-        return rows.length === BATCH && !failed.length;
+        if (!failed.length) return rows.length === BATCH;
+        if (failed.some((f) => isOutage(f.err)) || !(await redis.ping().then(() => true, () => false))) {
+          pausedUntil = Date.now() + OUTAGE_PAUSE_MS;
+          logger.warn({ waiting: rows.length - done.length }, 'Redis is unavailable; events stay in the outbox');
+          return false;
+        }
+        const marked = await tx.query(
+          `update outbox o set attempts = o.attempts + 1, last_error = f.error,
+                  failed_at = case when o.attempts + 1 >= $3 * (o.replays + 1) then clock_timestamp() end,
+                  next_attempt_at = clock_timestamp() + make_interval(secs => least($4, 2 ^ (o.attempts % $3)))
+             from unnest($1::bigint[], $2::text[]) f(id, error) where o.id = f.id
+           returning o.id, o.topic, o.attempts, o.failed_at, o.last_error`,
+          [failed.map((f) => f.id), failed.map((f) => String((f.err as any)?.message ?? f.err).slice(0, 500)), MAX_ATTEMPTS, MAX_WAIT_S]);
+        for (const r of marked.rows) if (r.failed_at) logger.error({ id: r.id, type: r.topic, attempts: r.attempts, err: r.last_error }, 'outbox event failed for good; it waits for an administrator');
+        return false;
       }).catch((err) => { logger.warn({ err: err.message }, 'outbox drain failed'); return false; });
       if (full) again = true;
-    } while (again);
+    } while (again && Date.now() >= pausedUntil);
   } finally {
     draining = false;
   }
@@ -151,7 +185,7 @@ export async function drainOutbox() {
 export type OutboxRow = { id: number; payload: Ev };
 
 /** Publish rows in parallel across orders and in sequence within one; a failure holds back only that order's later events. */
-export async function publishBatch(rows: OutboxRow[], handle: (e: Ev) => Promise<void>) {
+export async function publishBatch(rows: OutboxRow[], handle: (e: Ev, id: number) => Promise<void>) {
   const groups = new Map<string, OutboxRow[]>();
   for (const row of rows) {
     const key = row.payload.order_id ?? row.payload.rider_id ?? String(row.id);
@@ -159,17 +193,17 @@ export async function publishBatch(rows: OutboxRow[], handle: (e: Ev) => Promise
     if (g) g.push(row); else groups.set(key, [row]);
   }
   const done: number[] = [];
-  const failed: number[] = [];
+  const failed: Array<{ id: number; err: unknown }> = [];
   const todo = [...groups.values()];
   await Promise.all(Array.from({ length: Math.min(PARALLEL_GROUPS, todo.length) }, async () => {
     for (let g = todo.shift(); g; g = todo.shift()) {
       for (const row of g) {
         try {
-          await handle(row.payload);
+          await handle(row.payload, row.id);
           done.push(row.id);
         } catch (err) {
           logger.warn({ err, id: row.id, type: row.payload.type }, 'outbox publish failed');
-          failed.push(row.id);
+          failed.push({ id: row.id, err });
           break;
         }
       }
