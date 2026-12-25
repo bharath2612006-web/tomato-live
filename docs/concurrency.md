@@ -19,13 +19,13 @@ Every code path that touches more than one of these follows that order:
 | Path | Function | Locks |
 | --- | --- | --- |
 | Dispatch | `dispatchOrder()` (`modules/dispatch/engine.ts`) | `orders FOR UPDATE` → guarded `UPDATE riders` |
-| Accept | `acceptOffer()` (`modules/riders/service.ts`) | `orders FOR UPDATE` → `dispatch_offers FOR UPDATE` → (capacity already reserved) |
+| Accept | `acceptOffer()` (`modules/riders/service.ts`) | `orders FOR UPDATE` → `dispatch_offers FOR UPDATE` → `riders FOR NO KEY UPDATE` (is the rider still available?) |
 | Expire | `expireOffer()` (`engine.ts`) | `orders FOR UPDATE` → guarded `UPDATE dispatch_offers` → `UPDATE riders` |
 | Reject / cancel / deliver | `rejectOffer()`, `transitionOrder()` | `orders FOR UPDATE` → offers/assignments → riders |
 
 Because the **order row** is the first lock everywhere, any two operations on the same order
 are fully serialized. Operations on different orders only meet at the `riders` row, and
-there each one runs a single guarded `UPDATE`.
+there each one either runs a single guarded `UPDATE` or takes the row lock last.
 
 ## Invariants and what enforces them
 
@@ -77,7 +77,9 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
    - past `expires_at` but still PENDING (expiry job late) → expire it **now** through the
      guarded update (releasing the slot once), make the order due for redispatch, and
      return `409 OFFER_EXPIRED`;
-   - order not READY or already has a rider → close the offer and return `409 ORDER_NOT_AVAILABLE`.
+   - order not READY or already has a rider → close the offer and return `409 ORDER_NOT_AVAILABLE`;
+   - rider offline by hand, or no recent position (`whyUnavailable()`, under the rider's row lock) →
+     close the offer, free the slot, make the order due again and return `409 RIDER_NOT_AVAILABLE`.
 6. `UPDATE dispatch_offers SET status='ACCEPTED' … WHERE status='PENDING' AND expires_at > t.now`,
    where `t.now` is one clock reading that is also stored as `responded_at`. An accept landing
    exactly on the deadline is therefore either in time or late, never both. No row means late (step 5). Then `INSERT rider_assignments`,
@@ -101,7 +103,11 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
 | Worker crash after creating an offer | The offer exists with `expires_at`; the sweeper expires it if the delayed job is lost; the order redispatches | #10 |
 | Silent rider's order taken back vs their pickup | Both lock the order first; the sweep reads its conditions again after the lock, so exactly one wins and the slot is released at most once | `recovery.test.ts` |
 | Payment vs customer cancellation | Both lock the order; either the cancellation refunds the payment or the late payment is stored as refunded | `recovery.test.ts` |
-| Rider goes silent | Eligibility checks `last_seen > clock_timestamp() - 60s` at query time; no cleanup job required | #11 & 13 |
+| Rider goes silent | Eligibility checks the age of the last contact and of the last position at query time; no cleanup job required | #11 & 13 |
+| Going offline vs accepting | Accept locks the rider row before judging availability, so the switch is fully before it (refused) or after it (accepted) | `accept-eligibility.test.ts` |
+| Two orders dispatched to one rider at once | The fit is judged again under the rider's row lock; the second order is batched only if it really fits | `candidates.test.ts` |
+| Pings of one rider on two API instances, in any order | The upsert compares device times in the row itself; the newest fix wins | `location.test.ts` |
+| Cancelling, by everyone who may and at every stage, five times at once | One cancellation, one release, and the slot can be used again | `cancellation.test.ts` |
 
 ## Why not Redis locks or SERIALIZABLE?
 
@@ -125,7 +131,7 @@ select order_id from dispatch_offers where status='PENDING' group by order_id ha
 -- 8: offer accepted after its expiry
 select o.id from dispatch_offers o where o.status='ACCEPTED' and o.responded_at > o.expires_at;
 -- payment: accepted without payment
-select id from orders where status in ('ACCEPTED','READY','PICKED_UP','DELIVERED') and payment_status <> 'PAID';
+select id from orders where status in ('ACCEPTED','READY','PICKED_UP','DELIVERED') and payment_status not in ('PAID','REFUNDED');
 ```
 
 The full set lives in `modules/ops/invariants.ts`.

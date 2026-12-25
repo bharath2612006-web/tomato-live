@@ -20,13 +20,14 @@ Stack traces and SQL never leak; 5xx responses return `INTERNAL_ERROR`.
 
 | Status | Typical codes |
 | --- | --- |
-| 400 | `VALIDATION_ERROR`, `IDEMPOTENCY_KEY_REQUIRED`, `MALFORMED_SIGNATURE`, `MISSING_SIGNATURE`, `INVALID_PAYLOAD` |
+| 400 | `VALIDATION_ERROR`, `INVALID_JSON`, `IDEMPOTENCY_KEY_REQUIRED`, `ITEMS_REQUIRED`, `MALFORMED_SIGNATURE`, `MISSING_SIGNATURE`, `INVALID_PAYLOAD` |
 | 401 | `UNAUTHORIZED` (missing token), `INVALID_TOKEN`, `TOKEN_EXPIRED`, `INVALID_REFRESH_TOKEN`, `INVALID_GOOGLE_TOKEN`, `INVALID_SIGNATURE`, `STALE_TIMESTAMP` |
 | 403 | `FORBIDDEN`, `NOT_ASSIGNED_RIDER` |
 | 404 | `ORDER_NOT_FOUND` (also returned for other people's orders, to avoid leaking existence), `OFFER_NOT_FOUND` |
-| 409 | `IDEMPOTENCY_KEY_REUSED`, `INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `PAYMENT_ALREADY_PROCESSED` |
-| 422 | `RESTAURANT_NOT_FOUND`, `RESTAURANT_CLOSED`, `MENU_ITEM_NOT_FOUND`, `MENU_ITEM_UNAVAILABLE`, `OUT_OF_DELIVERY_AREA`, `CLIENT_PRICING_DISABLED`, `AMOUNT_MISMATCH`, `ORDER_NOT_FOUND` (webhook) |
-| 429 | `RATE_LIMITED` (+ `Retry-After` header and `details.retry_after_seconds`) |
+| 409 | `IDEMPOTENCY_KEY_REUSED`, `INVALID_ORDER_TRANSITION`, `ORDER_TERMINAL`, `PAYMENT_REQUIRED`, `RIDER_NOT_ASSIGNED`, `OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE`, `RIDER_NOT_AVAILABLE`, `DUPLICATE_EVENT`, `PAYMENT_ALREADY_PROCESSED` |
+| 422 | `RESTAURANT_NOT_FOUND`, `RESTAURANT_CLOSED`, `MENU_ITEM_NOT_FOUND`, `MENU_ITEM_UNAVAILABLE`, `OUT_OF_DELIVERY_AREA`, `ORDER_TOTAL_TOO_LARGE`, `CLIENT_PRICING_DISABLED`, `AMOUNT_MISMATCH`, `CURRENCY_MISMATCH`, `ORDER_NOT_FOUND` (webhook) |
+| 429 | `RATE_LIMITED`, `TOO_MANY_STREAMS` (+ `Retry-After` header and `details.retry_after_seconds`) |
+| 503 | Overloaded (+ `Retry-After`). Reads are turned away first, and only if the backlog has not cleared after half a second. |
 
 ## Evaluator hooks (exact)
 
@@ -75,6 +76,7 @@ The secret is `WEBHOOK_SECRET` (`whsec_aiopen_r2_test` for evaluation).
 | Timestamp outside ±300 s | `401 STALE_TIMESTAMP` |
 | Header missing or malformed | `400 MISSING_SIGNATURE` / `MALFORMED_SIGNATURE` |
 | Amount ≠ order total | `422 AMOUNT_MISMATCH`. The event id is **not** consumed, so a correct event can still follow. |
+| `data.currency` sent, but not the order's (INR) | `422 CURRENCY_MISMATCH`, event id not consumed. Leaving it out is fine. |
 | Unknown order | `422 ORDER_NOT_FOUND` |
 | `payment.failed` | `200`, payment_status `FAILED` (order stays PLACED; it can be cancelled or paid later) |
 
@@ -118,9 +120,10 @@ evaluator can pay exactly what it ordered. Such orders carry no delivery fee. Ot
 or else the price of the first menu item. Always pay the `total` from the response.
 
 Whole-number amounts are paise. If any amount in the request has decimals (`249.50`), all of them
-are read as rupees. More than two decimals gets `400`.
+are read as rupees. More than two decimals gets `400`, and so does a request whose amounts only add up
+if some are paise and others rupees. A price may be at most 10,000,000 paise and an order at most 100,000,000 (`422 ORDER_TOTAL_TOO_LARGE`).
 
-Defaults: if `items` is omitted or empty with a `total`, that total is the price; with neither, the restaurant's first menu item is used once. If
+Defaults (evaluation mode only): if `items` is omitted or empty with a `total`, that total is the price; with neither, the restaurant's first menu item is used once. Without evaluation mode, an order without items gets `400 ITEMS_REQUIRED`. If
 `delivery_location` is omitted, the customer's saved location is used. Delivery fee is ₹30
 (3000 paise), and the maximum delivery distance is 20 km.
 
@@ -165,8 +168,20 @@ orders return 409.
 ```
 
 Aliases are accepted: `latitude`/`longitude`, a nested `location`, `coords` or `position`, `lon`, `bearing`, `speed_mps`, and epoch
-`timestamp`. Response: `{"accepted":true,"applied":true,"online":true,"came_online":false,"server_time":"…"}`.
-`applied:false` means the fix was older than the stored one; liveness is still refreshed.
+`timestamp` (seconds or milliseconds). Only `lat` and `lng` are required. Response (202):
+
+```json
+{ "accepted": true, "applied": true, "online": true, "connected": true, "availability": "ONLINE", "gps": "fresh", "came_online": false, "server_time": "…" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `applied` | `false`: the fix was older than the stored one. The position is kept, and the rider still counts as in contact. |
+| `gps` | `stale`: the last *new* position is more than 60 s old, for example because the phone keeps repeating one old reading |
+| `availability` | The rider's own switch. A ping never turns it on. |
+| `online` | The rider can receive orders: `availability` is `ONLINE` and `gps` is `fresh` |
+
+Leaving out `recorded_at` means "now", so every such ping counts as a new position.
 
 ### `POST /api/riders/:id/offers/:offerId/accept`  (that rider)
 
@@ -176,7 +191,10 @@ Aliases are accepted: `latitude`/`longitude`, a nested `location`, `coords` or `
 | Same rider retries | `200 … "idempotent_replay": true` |
 | After `expires_at` (DB clock), whether or not the expiry job ran | `409 OFFER_EXPIRED` |
 | Order cancelled, otherwise taken, or taken back after the rider went silent | `409 ORDER_NOT_AVAILABLE` |
+| The rider switched offline, or their position is more than 60 s old | `409 RIDER_NOT_AVAILABLE` with `details.reason` `offline` or `stale_location`. The order goes to the next rider. |
 | Someone else's offer | `404 OFFER_NOT_FOUND` |
+
+A rider client must therefore keep sending its location while it holds an offer, as the brief's 5-second pings do.
 
 Also: `POST /api/riders/:id/offers/:offerId/reject` and `POST /api/riders/:id/availability {"online": bool}`.
 
@@ -188,18 +206,19 @@ curl -N http://localhost:4100/api/orders/$ORDER/track -H "Authorization: Bearer 
 
 | Event | When | Data |
 | --- | --- | --- |
-| `snapshot` | First, and after every reconnect | `{order, rider_location, eta, timeline}` |
+| `snapshot` | First, and after every reconnect (has `id:`) | `{order, rider_location, eta, timeline}` |
 | `payment_status`, `order_status` | Payment or status change (has `id:`) | `{order_id, status, at, …}` |
 | `rider_assigned` | Accept (has `id:`) | `{rider:{id,name,vehicle}, offer_id}` |
 | `rider_unassigned` | The rider went silent before pickup; a new search has started (has `id:`) | `{order_id, …}` |
 | `dispatch_update` | Offer sent, expired or rejected | `{offer_id, …}` (no rider identity) |
 | `rider_location` | Every applied ping of the assigned rider | `{lat, lng, heading, speed, recorded_at, server_time}` |
 | `eta_updated` | Each ping, and each stage change | `{stage, eta_minutes, eta_at, remaining_m, confidence, note, stale_location, basis}` |
-| `order_delivered`, `order_cancelled` | Terminal, then the stream ends | |
+| `order_delivered`, `order_cancelled` | Terminal, then the stream ends. Also sent, after the snapshot, when the order had already ended. | |
 | `heartbeat` | Every 15 s | `{t}` |
+| `token_expired` | The token ran out; reconnect with a new one | `{}` |
 
-Reconnect with a `Last-Event-ID` header to replay missed status events from the per-order
-Redis Stream. Browsers use fetch-based SSE with the same Bearer header, so no token ever
+Reconnect with a `Last-Event-ID` header to get the status events you missed (kept for 24 h), followed by a new
+snapshot. Every status event arrives once and in order. An unknown or too old id simply gets the snapshot. Browsers use fetch-based SSE with the same Bearer header, so no token ever
 goes in a URL. A non-streaming JSON snapshot is at `GET /api/orders/:id/tracking`.
 
 ETA `stage` values: `AWAITING_RESTAURANT` (also covers awaiting payment), `PREPARING`, `FINDING_RIDER`,
@@ -222,6 +241,9 @@ or when the assigned rider has been silent longer than the offline threshold.
   "validation": { "passed": true, "issues": [] }, "fallback_reason": "…" }
 ```
 
+`mode` says who chose the tools: a language model or rules. In both cases the server writes the answer from the
+tool results. `fallback_reason` appears when rules had to step in.
+
 ## Other endpoints (used by the frontend; all in `/docs`)
 
 - Auth: `POST /api/auth/login`, `POST /api/auth/register` (customer), `GET /api/auth/me`. Login returns a
@@ -237,7 +259,7 @@ or when the assigned rider has been silent longer than the offline threshold.
 - Orders: `GET /api/orders` (scoped to the caller), `GET /api/orders/:id/timeline`
 - Payments (local mock provider, `MOCK_PAYMENTS_ENABLED`): `POST /api/payments/mock/checkout`, `POST /api/payments/mock/security-scenarios`. Both sign server-side and call the real webhook; the browser never sees the secret.
 - Streams: `GET /api/events/stream` (per-actor), `GET /api/ops/stream` (admin)
-- Ops (admin): `overview`, `map`, `zones`, `events`, `delays`, `orders/:id`, `orders/:id/delay`, `riders/:id`, `system`, `invariants`
+- Ops (admin): `overview`, `map`, `zones`, `events`, `delays`, `orders/:id`, `orders/:id/delay`, `riders/:id`, `system`, `invariants`, `outbox/failed`, `outbox/retry`, `outbox/:id/retry`
 - Simulation (admin): `GET /api/sim/presets`, `POST /api/sim/runs`, `GET /api/sim/runs[/:id]`, `…/stream`, `…/report`, `…/control`, `POST /api/sim/reset`
 - Health: `GET /health`, `/health/live`, `/health/ready`, `GET /metrics` (Prometheus; protected by `METRICS_TOKEN` when set)
 

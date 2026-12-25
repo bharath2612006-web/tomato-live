@@ -79,8 +79,11 @@ Every state change follows one pattern (`src/lib/outbox.ts` → `emit()`):
    - and, for stage changes, queues a fresh ETA. That runs beside the relay, newest state per
      order, so slow ETA work never holds events back.
 4. The row is marked published only after all of that succeeds. Delivery is
-   **at-least-once**, and every consumer is idempotent (see `concurrency.md`). An event that
-   fails ten times is parked and stays visible in `outbox.attempts`.
+   **at-least-once**, and every consumer is idempotent (see `concurrency.md`).
+5. An event that fails is tried again after 1, 2, 4 … 60 s, and later events of the same order wait
+   behind it, so nobody sees them out of order. After ten attempts it is marked failed, never published. It
+   shows on the System page and in `GET /api/ops/outbox/failed` until an administrator sends it again
+   (`POST /api/ops/outbox/retry`, audited). While Redis itself is away, nothing counts as an attempt.
 
 Because the outbox row commits atomically with the state change, a crash can only delay
 an event, never lose it. That is why dispatch can never be "forgotten" for a READY order.
@@ -95,7 +98,8 @@ docker compose -f docker-compose.yml -f docker-compose.multi.yml --profile app u
 starts two APIs and two workers behind a small balancer (`infrastructure/multi/balancer.mjs`,
 for local tests; use your platform's balancer in production). Nothing needs sticky sessions:
 state is in PostgreSQL, and rate limits, live events, replay streams and heartbeats are in
-Redis. Sweeper, zone and retention loops run in every worker and are safe to repeat.
+Redis. The sweeper and retention run in every worker and are safe to repeat; zones and the checks for
+silent riders run in one worker at a time.
 
 ## Road routes
 
@@ -105,6 +109,16 @@ line × `ROAD_FACTOR` (1.5). Every response carries `basis`: `road_route` or
 `estimated_road_distance`. The routing service is never called inside a database transaction,
 and dispatch does not use it.
 
+## Directories
+
+```text
+apps/server/src/api      API process            apps/server/db/migrations   SQL migrations, never edited after release
+apps/server/src/worker   worker process         apps/server/test            unit, integration, concurrency
+apps/server/src/sim      simulation runner      apps/web                    Next.js app; browser tests in e2e/
+apps/server/src/modules  business logic         scripts                     simulator, load tests, smoke test, probe
+apps/server/src/lib      Redis, queues, limits  infrastructure              Dockerfiles, balancer, road routing
+```
+
 ## Modules (`apps/server/src/modules`)
 
 | Module | Key files | Notes |
@@ -112,9 +126,9 @@ and dispatch does not use it.
 | auth | `auth.ts`, `sessions.ts`, `routes.ts` | JWT (HS256, `jose`), rotating refresh sessions, argon2id, role guards, `actorOf()` |
 | orders | `state-machine.ts`, `service.ts`, `serialize.ts` | `checkTransition()` is the single transition authority; idempotent `createOrder()` |
 | payments | `signature.ts`, `service.ts` | `verifySignature()` (timing-safe, tolerance), `handleWebhook()` |
-| riders | `service.ts` | `ingestLocation()` upsert, `acceptOffer()`, `rejectOffer()`, availability |
-| dispatch | `engine.ts`, `capacity.ts`, `route-planner.ts`, `surge.ts` | `dispatchOrder()`, `expireOffer()`, batching, H3 surge |
-| tracking | `snapshot.ts`, `live.ts`, `eta.ts`, `hub.ts`, `sse.ts` | SSE gateway, ETA with smoothing, one Redis subscriber per process |
+| riders | `service.ts`, `location-writer.ts` | `ingestLocation()`, batched upserts, `acceptOffer()`, `rejectOffer()`, availability |
+| dispatch | `engine.ts`, `eligibility.ts`, `capacity.ts`, `route-planner.ts`, `surge.ts` | `dispatchOrder()`, `expireOffer()`, who may take an order, batching, H3 surge |
+| tracking | `snapshot.ts`, `order-feed.ts`, `live.ts`, `eta.ts`, `hub.ts`, `sse.ts` | SSE gateway, each change once and in order, ETA with smoothing, one Redis subscriber per process |
 | support | `tools.ts`, `service.ts`, `llm.ts`, `delays.ts` | Tool-calling LLM plus a grounded deterministic fallback; delay classifier |
 | ops / sim / eval | | Dashboards, simulation control, evaluator actors |
 
@@ -138,7 +152,7 @@ sequenceDiagram
   Wk->>PG: tx: lock order, KNN candidates, reserve rider slot, insert offer (expires in 30 s)
   Wk-->>Rd: offer via SSE (and GET /api/riders/:id/offers)
   Rd->>API: POST /api/riders/:id/offers/:offerId/accept
-  API->>PG: tx: lock order → offer, check expiry with clock_timestamp(), create assignment
+  API->>PG: tx: lock order → offer → rider, check deadline and availability, create assignment
   API-->>Cu: SSE rider_assigned, rider_location, eta_updated …
   Rd->>API: status PICKED_UP → DELIVERED (capacity released exactly once)
 ```
@@ -176,12 +190,23 @@ sequenceDiagram
   API->>API: authorize (customer owns order)
   API->>RD: SUBSCRIBE ch:order:id (before snapshot, so no gap)
   API->>RD: XRANGE xs:order:id after Last-Event-ID (replay)
-  API-->>Cu: snapshot (order, rider, ETA, timeline)
+  API-->>Cu: missed status events, then snapshot (order, rider, ETA, timeline)
   Rd->>API: POST location (every 5 s)
   API->>RD: PUBLISH rider_location + eta_updated (off request path)
   RD-->>API: fan-out to every instance's subscriber
   API-->>Cu: event: rider_location / eta_updated / heartbeat (15 s)
 ```
+
+- **Order.** An event's `id` is its outbox id. All events of an order are written under that order's row lock,
+  so a higher id is always a later change. `order-feed.ts` drops anything at or below the last id it sent, which
+  makes repeats from the relay and from a reconnect harmless.
+- **Snapshots** carry the id of the newest event they include, so an older event can't follow them.
+- **Positions and ETAs** carry the event and the position they were computed from. An ETA for an earlier stage or
+  an earlier position is dropped.
+- **Silence.** A silent rider sends nothing that could update the page, so the worker does
+  (`worker/silence.ts`): once when the position is older than 20 s, and once after 60 s, when the arrival time is
+  withdrawn.
+- **Losing Redis.** When the subscription comes back, every open stream reads its state again, spread over 1 s.
 
 ## AI support tool-calling
 
@@ -193,12 +218,17 @@ flowchart LR
   M -- yes --> L[LLM with 10 read-only tools<br/>identity bound server-side]
   L -->|tool calls| T[tools.ts → SQL scoped to actor]
   T --> L
-  L --> V[validateAnswer: status / payment / ETA<br/>must match tool facts]
-  V -- mismatch or provider error --> D
-  M -- no --> D[Deterministic answer<br/>from the same tools]
-  V -- ok --> R[answer + tool_calls + facts]
+  L --> V[validateAnswer: the model's own text<br/>must match the tool results]
+  V -- mismatch, failed tool or provider error --> D
+  M -- no --> D[Rules choose the tools]
+  V -- ok --> R[The server writes the answer<br/>from the tool results]
   D --> R
 ```
+
+The model only decides **which tools** answer the question. Its own text is checked and then thrown away:
+every sentence a customer reads is written by `writeAnswer()` from tool results. A false claim that the check
+misses can therefore not reach anyone. All tools are bound to one order, chosen before the model is asked, so
+facts of two orders can't be mixed.
 
 ## Delivery guarantees (honest version)
 

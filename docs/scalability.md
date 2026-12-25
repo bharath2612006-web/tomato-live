@@ -17,7 +17,7 @@ locally on a laptop, the whole stack handled that without errors (current latenc
 Why not Redis GEO from day one: it would create a second source of truth for "where is the
 rider and are they online", and dispatch would need a consistency story between the two.
 At the evaluated scale, PostGIS alone is simpler and fast enough. The freshness predicate
-(`last_seen > clock_timestamp() - 60 s`) means offline detection costs nothing extra.
+(last contact and last position both newer than 60 s, by the database clock) means offline detection costs nothing extra.
 
 ## Nearest-rider queries
 
@@ -52,9 +52,8 @@ timeouts for SSE.
 - One worker relays the outbox at a time (advisory lock), in order per order and in parallel
   across orders. Another takes over if it dies. One relay is the ceiling: to go further,
   partition the outbox by city or by a hash of the order id, with one lock per partition.
-- The sweeper and zone computation are idempotent and cheap. Running them in every replica
-  is safe, but a production deployment would elect one (e.g. a Redis lock with TTL; only an
-  optimization, not a correctness requirement).
+- The sweeper runs in every replica; it is cheap and safe to repeat. Demand zones and the checks for
+  silent riders run in one replica at a time (a claim in Redis, only to save work).
 
 ## PostgreSQL
 
@@ -65,6 +64,9 @@ timeouts for SSE.
 - Growth: `dispatch_events` (7 days), `outbox` (24 h), `idempotency_keys` (24 h) and
   `payment_rejections` (7 days) are pruned. Orders and payments are permanent and can be
   partitioned by month at large scale.
+- History doesn't slow down live work. With 200,000 finished orders, the queries that run every few
+  seconds read only recent rows (migration 008). Only the correctness checks on the System page still
+  read everything (about 0.5 s), because that is their purpose.
 
 ## 500,000 orders per day (10×)
 

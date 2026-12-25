@@ -48,6 +48,8 @@ erDiagram
     geography location
     timestamptz recorded_at
     timestamptz last_seen
+    timestamptz position_at
+    timestamptz device_time
   }
   orders {
     uuid id PK
@@ -105,6 +107,10 @@ erDiagram
     jsonb payload
     timestamptz published_at
     int attempts
+    timestamptz next_attempt_at
+    timestamptz failed_at
+    text last_error
+    int replays
   }
 ```
 
@@ -115,11 +121,11 @@ erDiagram
 | High-frequency, mutable | `rider_locations`: **one row per rider**, upserted on every ping | Bounded by rider count; no raw history kept |
 | Business records | `orders`, `order_items`, `payments`, `rider_assignments`, `dispatch_offers` | Permanent |
 | Audit | `order_status_history`, `dispatch_events` | `dispatch_events` pruned after 7 days; "no rider" misses are logged sparsely (first 3, then every 10th) |
-| Delivery plumbing | `outbox` | Published rows deleted after 24 h |
+| Delivery plumbing | `outbox` | Published rows deleted after 24 h; failed ones stay until an administrator resolves them |
 | Idempotency | `idempotency_keys` | `expires_at` = 24 h, then purged |
 | Security log | `payment_rejections` | 7 days |
 
-The retention job runs in the worker every 10 minutes (`src/worker/main.ts`).
+The retention job runs in the worker every 10 minutes (`src/worker/retention.ts`).
 
 ## Constraints that carry invariants
 
@@ -140,6 +146,9 @@ The retention job runs in the worker every 10 minutes (`src/worker/main.ts`).
 simultaneous first sign-ins create one account.
 `auth_sessions` and `refresh_tokens` (migration 003) hold login sessions; `rider_routes.geometry`
 and `basis` (migration 002) hold the planned road path and how it was measured.
+`rider_locations.position_at` and `device_time` (migration 006) separate "in contact" from "has a recent
+position". `outbox.failed_at`, `next_attempt_at`, `last_error` and `replays` (migration 007) keep events that
+could not be published. `test/integration/migrations.test.ts` upgrades a database from migration 005 with data in it.
 
 ## Indexes and the queries they serve
 
@@ -155,31 +164,41 @@ and `basis` (migration 002) hold the planned road path and how it was measured.
 | `dispatch_offers_expiry_idx (expires_at) WHERE PENDING` | Sweeper `expireOverdueOffers()` |
 | `rider_assignments_rider_active_idx WHERE ACTIVE` | Rider's active route, batching |
 | `outbox_unpublished_idx (id) WHERE published_at IS NULL` | Relay drain |
+| `outbox_retry_idx (aggregate_id, id) WHERE published_at IS NULL AND attempts > 0` | Holding back later events of an order whose event failed |
+| `outbox_aggregate_idx (aggregate_id, id)` | Version of a tracking snapshot (the order's newest event) |
+| `orders_created_idx (created_at)` | Newest orders for operations, arrivals per demand zone |
+| `orders_updated_idx (updated_at)` | Last 24 hours on the operations overview, dispatch delay per zone |
+| `dispatch_offers_responded_idx (responded_at)` | Offers accepted and expired in the last hour |
+| `rider_assignments_done_idx (rider_id, released_at) WHERE COMPLETED` | A rider's completed deliveries |
 
 Partial indexes keep the hot sets small: pending offers and waiting orders are a tiny
 fraction of all rows.
 
 ## Location writes
 
-`ingestLocation()` (`modules/riders/service.ts`) makes **one statement per ping**:
+Pings that arrive together are written in **one multi-row statement** (`modules/riders/location-writer.ts`).
+Simplified, for one rider:
 
 ```sql
-insert into rider_locations … values (…, clock_timestamp())
+insert into rider_locations … values (…, clock_timestamp(), clock_timestamp())
 on conflict (rider_id) do update set
-  location    = case when excluded.recorded_at >= cur.recorded_at then excluded.location else cur.location end,
+  location    = case when <newer> then excluded.location else cur.location end,
   …
-  recorded_at = greatest(cur.recorded_at, excluded.recorded_at),
-  last_seen   = excluded.last_seen          -- server time, always refreshed
+  last_seen   = clock_timestamp(),                                        -- any contact
+  position_at = case when <newer, and not the same reading again> then clock_timestamp() else cur.position_at end
 ```
 
 - Out-of-order fixes (older `recorded_at`) are kept out of the position but still prove
-  liveness through `last_seen`.
-- Device clocks in the future are clamped to server time + 5 s.
-- Freshness is always judged with the **database clock** (`last_seen > clock_timestamp() - 60 s`)
-  at query time, so offline detection doesn't depend on any cleanup job running on time.
+  that the rider is connected, through `last_seen`.
+- `position_at` moves only with a new position. A phone that keeps repeating one old fix stays
+  "connected" but gets no new orders after 60 s.
+- Device clocks in the future are clamped to server time + 5 s. The clock as sent is kept in
+  `device_time`, to tell a repeated reading from a new one.
+- Freshness is always judged with the **database clock** at query time (`modules/dispatch/eligibility.ts`, the
+  one place that defines it), so offline detection doesn't depend on any cleanup job running on time.
 - Location fan-out (SSE, ETA) runs after the response, off the request path.
 - Riders that go silent stay ONLINE in `riders.status` (their intent) but are ineligible by
-  `last_seen`. Availability (`POST /api/riders/:id/availability`) is the explicit toggle.
+  the age of their last contact and position. Availability (`POST /api/riders/:id/availability`) is the explicit toggle.
 
 ## Order state machine
 

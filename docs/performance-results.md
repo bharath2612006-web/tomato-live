@@ -12,7 +12,167 @@ reproduce them.
 | Load generator | `pnpm simulate:eval` on the same machine (it competes for CPU with the stack) |
 | Date | 2026-12-23, unless a section says otherwise |
 
-## Evaluator scenario: 100 riders, 300 orders in 120 s
+## Benchmarks of 24 December 2026
+
+`pnpm bench <scenario>` starts its own PostgreSQL and Redis containers and its own API and worker, runs the
+simulator against them, and removes everything afterwards. It measures from two sides:
+
+- **The server:** time from READY to the first offer and to the assignment, from the timestamps in the database, plus
+  outbox and queue delay, connections, Redis, event loops, memory, and the ten invariant checks.
+- **The client:** response times and event delivery as the simulator sees them, including its own delays.
+
+| | |
+| --- | --- |
+| Build | commit `3794677` ("before"), and the version with all fixes of 24 December ("after") |
+| Machine | MacBook Air (Apple M1, 8 cores, 8 GB), macOS, Node 25.9; other programs were running |
+| Setup | one API and one worker process, PostgreSQL and Redis in Docker, simulator on the same machine, no road routing |
+| Reports | `reports/bench-*.json`, written by each run and not committed |
+
+### Evaluation scenario, before and after
+
+`pnpm bench eval`: 100 riders with capacity 2, 300 orders in 120 s, pings every 5 s, riders at 150 m/s (accelerated),
+duplicate and late accepts sent on purpose. Old and new build alternated.
+
+| | before (run 1) | before (run 2) | after (run 1) | after (run 2) |
+| --- | --- | --- | --- | --- |
+| Created / assigned / delivered | 300 / 300 / 300 | 300 / 300 / 300 | 300 / 300 / 300 | 300 / 300 / 300 |
+| Double assignments / over capacity / duplicate orders | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Late accepts rejected | 18 of 18 | 29 of 29 | 15 of 15 | 17 of 17 |
+| Requests / failed / 429 | 22,566 / 6 / 0 | 21,578 / 51 / 0 | 21,242 / 0 / 0 | 21,656 / 0 / 0 |
+| Requests per second | 111.7 | 108.4 | 115.4 | 113.4 |
+| API p50 / p95 / p99 (ms) | 5.4 / 133 / 588 | 8 / 554 / 2774 | 8.9 / 187 / 557 | 6.6 / 65 / 393 |
+| Location ping p50 / p95 / p99 (ms) | 9.5 / 117 / 265 | 20.7 / 973 / 4617 | 12.9 / 166 / 587 | 9.2 / 155 / 475 |
+| READY → first offer p50 / p95 / p99 (ms) | 31.9 / 292 / 1,155 | 48.4 / 2,698 / 7,128 | 49.3 / 443 / 1,348 | 29 / 383 / 1,145 |
+| READY → assigned p50 / p95 / p99 (s) | 1.7 / 31.3 / 32.6 | 2.0 / 32.7 / 36.4 | 1.6 / 31.4 / 33.1 | 1.6 / 31.2 / 32.6 |
+| Outbox lag p50 / p95 / p99 (ms) | 15.6 / 123 / 413 | 34.4 / 1,293 / 3,978 | 19.7 / 236 / 673 | 12.9 / 140 / 847 |
+| Offers accepted / expired / rejected | 300 / 18 / 8 | 300 / 29 / 9 | 300 / 15 / 7 | 300 / 17 / 5 |
+| Second orders on a compatible route | 188 | 188 | 191 | 189 |
+| Violations in 10 invariant checks | 0 | 0 | 0 | 0 |
+| Events left unpublished / failed | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+**The guarantees held in all four runs, and the failed requests are gone.** The old build had 57. The
+reports keep the first 20 of each run: all 26 of those were reads answered with 503 while many riders polled at once
+(25 offer polls, 1 route). Reads now wait briefly instead.
+
+**Response times did not change measurably.** They depend more on what else the laptop was doing than on the build: the
+load average reached 13 during the old build's second run, and 9 during the new build's first. The processor time is
+steadier. In the second pair, for about 21,600 requests each, the API used 29.2 s before and 28.7 s after, and the worker
+12.4 s and 12.1 s. That includes a rate-limit check in Redis on offer polls and order reads, which the old build did not have.
+
+The 31 s tail of READY → assigned comes from riders who ignore an offer on purpose: the order waits out their 30 s.
+
+### The same scenario on the production images
+
+`docker compose --profile app --profile routing up`, then `pnpm simulate:eval`: the setup of the headline run of
+23 December, with road routing on. Raw output: `reports/sim-eval-final.txt` and `reports/sim-eval-2026-12-24.txt`.
+
+| | 23 December | 24 December |
+| --- | --- | --- |
+| Created / assigned / delivered | 300 / 300 / 300 | 300 / 300 / 300 |
+| Double assignments / over capacity | 0 / 0 | 0 / 0 |
+| Late accepts rejected | 25 of 25 | 15 of 15 |
+| Duplicate parallel accepts → extra assignments | 600 → 0 | 600 → 0 |
+| Requests / failed / 429 | 25,785 / 0 / 0 | 25,340 / 0 / 0 |
+| Requests per second | 107.4 | 105.6 |
+| API p50 / p95 / p99 (ms) | 6.5 / 45 / 99 | 6.3 / 37 / 90 |
+| Location ping p95 (ms) | 88 | 54 |
+| READY → first offer p50 / p95 / p99 (s) | 0 / 0.1 / 0.2 | 0 / 0 / 0.1 |
+| READY → assigned p50 / p95 / p99 (s) | 1.6 / 31.6 / 33.1 | 1.5 / 3.0 / 32.4 |
+| Second orders on one route | 190 | 189 |
+
+The p95 of READY → assigned fell because fewer riders happened to ignore an offer (15 instead of 25): it jumps from 3 s to
+31 s when more than one order in twenty has to wait out the 30 s. It isn't an improvement of the build.
+
+### Realistic speeds
+
+Riders move at 20–40 km/h and every order has a customer watching its live stream.
+
+| Scenario | Riders, orders, time | Assigned / delivered / cancelled | API p50 / p95 / p99 (ms) | Status change at the customer p50 / p95 / p99 (ms) | Requests / failed |
+| --- | --- | --- | --- | --- | --- |
+| Normal demand | 40, 50, 90 s | 50 / 50 / 0 | 4.3 / 26 / 75 | 20 / 107 / 306 | 22,951 / 0 |
+| Lunch peak | 70, 120, 90 s | 120 / 120 / 0 | 4.4 / 29 / 78 | 17 / 75 / 262 | 36,221 / 0 |
+| Dinner peak | 80, 160, 120 s | 158 / 156 / 3 | 4.7 / 26 / 71 | 17 / 67 / 188 | 43,428 / 0 |
+| Rider shortage | 10, 50, 60 s | 50 / 32 / 0 | 6.2 / 40 / 122 | 18 / 69 / 262 | 2,309 / 0 |
+| 600 live connections | 50, 60, 60 s | 60 / 60 / 0 | 4.3 / 31 / 73 | 20 / 135 / 267 | 26,327 / 0 |
+| Rider silence | 40, 50, 90 s | 50 / 50 / 0 | 5.3 / 22 / 46 | 18 / 45 / 88 | 14,639 / 21 |
+| Cancellation | 30, 60, 60 s | 44 / 40 / 19 | 5.6 / 23 / 50 | 17 / 41 / 59 | 11,673 / 17 |
+| Payment failure | 25, 40, 60 s | 24 / 23 / 16 | 5.6 / 24 / 50 | 16 / 47 / 54 | 10,101 / 16 |
+| Late acceptance | 40, 40, 60 s | 40 / 39 / 0 | 5.6 / 22 / 49 | 16 / 49 / 82 | 16,065 / 40 |
+| 20 orders at once, each sent 5 times | 70, 100, 60 s | 100 / 95 / 0 | 5.8 / 28 / 107 | 15 / 43 / 54 | 26,442 / 70 |
+
+The first five ran together against one stack, and so did the last five, each in a city of its own.
+
+- **0 double assignments, 0 riders over capacity, 0 duplicate orders** in both groups, and all 10 invariant checks were zero.
+- READY → first offer, when a rider was free: 22 / 88 / 158 ms (p50 / p95 / p99) in the first group, 20 / 41 / 62 ms in the second.
+- Orders not delivered were still on their way when the run ended, 7 minutes after the last order. In the shortage, 10 riders
+  with 20 slots faced 50 orders: 30 of them had to wait (median 3.9 minutes), and all 50 were assigned.
+- Second orders: 241 on a compatible route, 4 on a rider's last free slot because nobody else was in range.
+- Payments: 65 of 65 forged, old, changed or repeated webhooks were refused. 14 of 14 late accepts were refused.
+- **The second group ran before the last fix of the read limit** (see below). The failed requests recorded there are offer
+  polls that got a 503. Each report lists only its first 20 errors.
+- The second group was also run while other programs kept the machine busy: still correct in every check, but with API p99
+  near 3 s and 2,081 failed requests. Latencies here describe an otherwise idle laptop.
+
+### Failures during a run
+
+Both ran at the same time against one stack, 50 orders each: the only worker was killed for 10 s, and Redis was
+stopped for 10 s (`pnpm bench worker-restart,redis-outage`).
+
+- 100 of 100 orders were assigned and delivered, with 0 failed requests (the client retries, as an app would) and
+  0 violations.
+- Up to 65 events waited in the outbox during the outage, the oldest for 9.9 s. None was lost or left over.
+- Eight customer streams reconnected and caught up. All 100 were told about the delivery, and no status went backwards.
+- For orders that became READY during the outage, the first offer took up to 10.9 s. The median was 35 ms.
+
+### Sustained load
+
+`pnpm bench soak --rate 1 --minutes 10`: one order per second for 10 minutes, 200 riders at 20–40 km/h, one live connection
+per order. That is 1.7 times the average of 50,000 orders a day (0.58 per second). The run took 17 minutes, including the
+last deliveries.
+
+| | |
+| --- | --- |
+| Created / assigned / delivered | 600 / 600 / 591 (9 still on their way when the run ended) |
+| Double assignments / over capacity / duplicate orders | 0 / 0 / 0, and 0 in all 10 invariant checks |
+| Requests / failed / 429 | 200,576 / 0 / 0 (193 per second) |
+| API p50 / p95 / p99 | 4.6 / 26 / 177 ms |
+| Location ping p50 / p95 / p99 | 6.4 / 29 / 184 ms |
+| READY → first offer p50 / p95 / p99 | 23 / 65 / 219 ms |
+| Status change at the customer p50 / p95 / p99 | 16 / 57 / 186 ms |
+| Outbox | at most 2 events waiting, the oldest for 0.1 s; none left or failed |
+| Second orders on a compatible route | 413 |
+| Database | at most 43 connections; no request had to wait for one |
+| Highest memory of the API / worker | 228 / 124 MB |
+
+This says nothing about a slow memory leak: macOS compresses the memory of idle programs, so the values at the start and end
+can't be compared. A run of several hours on a server would show it.
+
+### Queries on a large history
+
+200,000 finished orders, 5,000 riders, 521 MB, in a throw-away database. Pages and jobs that run all the time read
+the whole history before migration 008 and four rewritten queries:
+
+| Query | Runs | Before | After |
+| --- | --- | --- | --- |
+| Dispatch delay per zone | every 5 s | 171 ms | 9.2 ms |
+| New orders per zone | every 5 s | 8.5 ms | 0.4 ms |
+| `GET /api/ops/overview` | every few seconds per open page | 232 ms | 176 ms |
+| `GET /api/ops/riders/:id` | on demand | 102 ms | 6 ms |
+| `GET /api/riders/:id` | rider app | 113 ms | 9 ms |
+| `GET /api/orders?limit=5` | customer app | 419 ms | 49 ms |
+| `GET /api/ops/outbox/failed` | on demand | 22 ms | 3 ms |
+
+Building the four indexes took about 0.3 s. The invariant checks still read whole tables, on purpose: they run on demand.
+
+### Two improvements that came out of these runs
+
+- **Read shedding was too eager.** 200 riders who poll in the same instant fill the connection queue for a few
+  milliseconds, and the API answered 503 at once: 127 failed polls in 40 s. Reads now wait up to 0.5 s for the queue to
+  drain: 31 and 0 failed polls in two runs of the same load.
+- **A lost wake-up cost up to 5 s.** If the message that wakes an idle worker is lost, BullMQ looks for itself after
+  5 s. A job then waited 4.6 s; with a 1 s check it waited 0.6 s.
+
+## Evaluator scenario of 23 December 2026: 100 riders, 300 orders in 120 s
 
 Command: `pnpm simulate:eval` (preset `eval`, seed 42) against the final build on 2026-12-23
 (05:26–05:30 IST), one API and one worker, road routing on.
@@ -220,8 +380,10 @@ one are not a strict comparison.
 
 - One machine, with the load generator sharing CPU with the stack. Several instances ran on that
   same machine; separate hosts and network latency were not tested.
-- Rider movement is accelerated in simulations, so delivery times aren't realistic. Dispatch
-  and API latencies are.
-- No k6 soak test. The simulator is the load tool, and it measures from the client side.
+- In the evaluator scenario riders move at 150 m/s, so its delivery times aren't realistic. The profiles above use
+  20–40 km/h.
+- The longest run took orders for 10 minutes. No full day was simulated. For a longer one:
+  `pnpm bench soak --rate 1 --minutes 60`.
+- The simulator is the load tool (not k6). It measures from the client side and shares the CPU with the servers.
 - The 100k-rider figure is a single query on a synthetic table, not sustained ingestion at
   20k pings/s.

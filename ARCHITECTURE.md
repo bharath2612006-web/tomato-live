@@ -108,6 +108,7 @@ erDiagram
     uuid rider_id PK
     geography location
     timestamptz last_seen
+    timestamptz position_at
   }
   dispatch_offers {
     uuid id PK
@@ -152,7 +153,7 @@ Money is stored as whole paise, never as floating point. All times are UTC.
 
 Every path locks the order row first, then its offers, then the rider. A late accept is rejected
 by comparing the deadline with the database clock after the locks are held, so it doesn't matter
-whether the expiry job has run.
+whether the expiry job has run. A rider who went offline while holding an offer can't accept it.
 
 More: [database design](docs/database-design.md), [concurrency](docs/concurrency.md).
 
@@ -172,11 +173,11 @@ checks that the order belongs to the signed-in customer.
 `get_rider_location`, `get_dispatch_history`, `get_delivery_eta`, `get_delay_reason`,
 `get_order_timeline`, `get_cancellation_eligibility`
 
-[`grounding.ts`](apps/server/src/modules/support/grounding.ts) checks each sentence for claims about
-status, payment, refunds, rider, distance, time and causes such as traffic. If one disagrees with the
-tool results, or no tool reported it, the answer is discarded. A rule-based answer built from the same
-tools replaces it, and is labelled as such. The same happens when no model is configured, the provider
-fails, or the answer takes longer than 12 seconds.
+The model chooses the tools. The answer itself is written by the server from their results, so the model can't
+add a status, time or cause of its own. [`grounding.ts`](apps/server/src/modules/support/grounding.ts) also
+checks the model's text. If it contradicts the tool results, the model has misunderstood them, and
+rules choose the tools instead; the answer is then labelled `deterministic`. The same happens when no model is
+configured, the provider fails, or the answer takes longer than 12 seconds.
 
 ## Trade-offs
 
@@ -195,7 +196,7 @@ fails, or the answer takes longer than 12 seconds.
 
 ## Known limits
 
-- The support checks look for known kinds of claims in English. An unusual wording can still slip through.
+- Support answers are fixed sentences built from the tool results: always true to the data, but not a free conversation.
 - Several API and worker copies were tested on one machine only, not on separate machines.
 - Travel times assume an average of 22 km/h. There is no live traffic data.
 - One worker relays outbox events at a time. Another takes over if it stops, but going faster would

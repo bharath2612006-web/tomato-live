@@ -18,30 +18,36 @@ harmless (see `concurrency.md`).
 3. **Fairness.** Exclude riders who already rejected the order or let it expire. If that
    leaves nobody, run a second round that only excludes riders who *rejected* it, so an
    order is never stranded because everyone nearby once timed out.
-4. **Candidates.** PostGIS KNN, nearest first, limit 20:
+4. **Candidates.** PostGIS KNN, nearest first, in pages of 20. If nobody on a page fits, the next page is read,
+   up to 200 riders:
 
    ```sql
    where ST_DWithin(l.location, p.pt, $radius)                         -- GiST-indexed bounding filter
-     and l.last_seen > clock_timestamp() - make_interval(secs => 60)    -- online by DB clock
+     and l.last_seen > clock_timestamp() - make_interval(secs => 60)    -- in contact, by DB clock
+     and l.position_at > clock_timestamp() - make_interval(secs => 60)  -- and with a recent position
      and r.status = 'ONLINE' and r.load < r.capacity
    order by l.location <-> p.pt                                        -- index-assisted distance order
    ```
 
-5. **Batching tiers** (bonus, `BATCHING_ENABLED`). Idle riders, and busy riders whose route
-   can absorb this order, form the *preferred* tier. Busy riders whose route can't absorb it
-   form a *fallback* tier, so free capacity is never wasted while an order waits. Each tier
-   stays nearest-first.
-6. **Reserve atomically**, walking the ranked list:
+5. **Batching tiers** (bonus, `BATCHING_ENABLED`). Idle riders, and busy riders whose trip
+   fits this order, come first, nearest first, however many pages away. Busy riders whose trip
+   doesn't fit are the *fallback*: they are used only when nobody else in the radius can take the
+   order, so free capacity is never wasted while food waits. The offer records which case applied:
+   `idle`, `batch_compatible` or `capacity_fallback` (`batching_off` when the feature is off).
+6. **Reserve atomically**, walking that list:
 
    ```sql
    update riders set load = load + 1
     where id = $1 and load < capacity and status = 'ONLINE'
-      and exists (select 1 from rider_locations where rider_id = $1 and last_seen > clock_timestamp() - 60 s)
+      and exists (select 1 from rider_locations where rider_id = $1 and <the same two freshness rules>)
    returning load
    ```
 
    Zero rows means the rider filled up or went offline since the candidate query, so try
-   the next one.
+   the next one. If the rider took another order in the meantime, the fit is judged again now
+   that their row is locked. If the new order no longer fits, the slot is given back
+   (savepoint) and the search goes on, so two orders dispatched at the same moment can't be
+   batched on outdated facts.
 7. **Create the offer.** `expires_at = clock_timestamp() + 30 s`; the decision is recorded
    as JSON (rule, distance, tier, radius, surge explanation, batch metrics). Also writes a
    `dispatch_events` row and outbox `offer.created`. The relay then notifies the rider and
@@ -90,11 +96,16 @@ the worker computes, per cell:
 - arrivals per minute (last 10 min) and average READY→assigned delay (last 15 min).
 
 ```
-demand = waiting + pending + arrivals_per_min × 2
+demand = waiting + arrivals_per_min × 2
 ratio  = demand / max(free_slots, 1)
 level  = HIGH (≥2) · ELEVATED (≥1) · NORMAL
 radius = DISPATCH_MAX_RADIUS_M (HIGH) · midpoint (ELEVATED) · DISPATCH_RADIUS_M (NORMAL)
 ```
+
+Offers that are out are shown but not counted as demand, because each already holds a slot that
+`free_slots` no longer contains. Free slots include those in the neighbouring cells. The figures
+expire after 20 s: if the worker stops, dispatch falls back to the standard radius instead of
+using old numbers.
 
 Each offer stores the human-readable explanation, for example *"demand 1.2 … vs supply 0
 free slots → ratio 1.2; search radius widened to 7000 m. Nearest eligible rider is still
@@ -118,10 +129,16 @@ prioritizes long-waiting orders.
   - detour (extra distance minus the order's own trip) ≤ `BATCH_MAX_DETOUR_M` (2500 m),
   - delay added to any existing delivery ≤ `BATCH_MAX_DELAY_MIN` (12 min).
 
+An order that fails a check goes to another rider. Only when nobody else in the radius has a free
+slot does it go to that rider anyway, labelled `capacity_fallback` with the check that failed. So the
+limits decide which rider is preferred, and are not a promise that no trip ever exceeds them.
+`tomato_dispatch_tier_total` in `/metrics` counts each case.
+
 Capacity is still enforced by the same reservation. Every order keeps its own tracking
 stream and ETA, computed for that customer's drop-off position in the shared route. No
-customer data crosses orders. Proven in `test/unit/planning.test.ts` (compatible orders
-batch, incompatible ones don't) and concurrency test #12.
+customer data crosses orders; the customer is told that the rider also has another delivery. Proven in
+`test/unit/planning.test.ts` (each limit), `test/unit/route-planner.test.ts` (best route, speed) and
+`test/concurrency/candidates.test.ts` (compatible and incompatible riders, fallback, parallel dispatch).
 
 ## Scaling notes
 

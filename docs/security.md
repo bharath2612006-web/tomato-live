@@ -4,8 +4,9 @@
 
 - JWT HS256 (`jose`), issuer-checked. Access tokens last 15 minutes; evaluator tokens last 48 h,
   because the evaluator has no way to renew them.
-  `JWT_SECRET` must be at least 16 characters, and the app **refuses to start in
-  production** with the dev default.
+  `JWT_SECRET` must be at least 16 characters. The app **refuses to start** with a secret that can be read
+  in this repository, in production or on any public address (`PUBLIC_API_URL`). Only the local containers,
+  whose address is `localhost`, may use the one in `.env.docker`; that is logged as a warning.
 - Passwords are hashed with **argon2id** (`@node-rs/argon2`). Login runs a dummy hash for
   unknown emails, so timing doesn't reveal which accounts exist.
 - **Google sign-in** (`modules/auth/google.ts`, optional). The API accepts an ID token only if it is signed
@@ -50,7 +51,7 @@
   transaction** as the payment side effects, so a duplicate gets 409. A different event id
   for an already-paid order also gets 409 with no effect. An invalid event (amount mismatch,
   unknown order) rolls back its claim, so a later valid event still works.
-- The amount must equal `orders.total` (integer paise).
+- The amount must equal `orders.total` (integer paise), and a `currency`, if sent, the order's currency.
 - Every rejection is logged to `payment_rejections` (reason, event id, IP; never the
   secret) and shown on the System page. Pino redacts `x-signature`, `authorization`,
   `password*`, `*.token`, `*.credential` and `*.secret`.
@@ -59,10 +60,11 @@
 ## Input validation and errors
 
 - zod on every body, query string and path parameter (`lib/http.ts` → `parse()`). Unknown
-  shapes return 400 `VALIDATION_ERROR` with field paths.
+  shapes return 400 `VALIDATION_ERROR` with field paths. Coordinates and amounts must be real numbers: `null`,
+  `""`, `true` or `[]` are refused, not read as 0. `"false"` in a query or body means false.
 - Prices come from the menu. Client-declared prices exist only in eval mode (`CLIENT_PRICING_DISABLED` otherwise).
 - Body limit 256 KB. Coordinates are range-checked. Delivery distance is capped at 20 km.
-  Item quantities are 1–50.
+  Item quantities are 1–50, prices at most ₹1,00,000 each, and an order at most ₹10,00,000.
 - A single error handler emits `{error:{code,message,request_id,details}}`. 5xx responses
   never include stack traces or SQL.
 - All SQL is parameterized (`pg`, `$1…`), with no string concatenation of user input.
@@ -86,14 +88,26 @@ riders behind one evaluator IP are never throttled as a single client.
 | auth (login/register/Google) | 30/min | IP |
 | refresh | 120/min | IP |
 | order create | 600/min (one evaluator customer can create 300 in 2 min) | actor |
-| rider location | 90/min (normal is 12/min) | actor |
+| order status changes | 3000/min (one kitchen may finish 300 orders at once) | actor |
+| order reads | 20,000/min (one customer polling 300 orders every second) | actor |
+| offer polls | 3000/min | actor |
+| accept and reject | 600/min | actor |
+| rider availability | 120/min | actor |
+| rider location | 600/min (normal is 12/min) | actor |
+| opening a live stream | 1200/min | actor |
+| operations pages | 1200/min | actor |
 | support | 20/min | actor |
 | payment webhook | 3000/min | IP |
 | eval actors | 60/min | IP |
 | simulation control | 20/min | actor |
+| sign out | 600/min | IP |
 
-Exceeding a limit returns `429 RATE_LIMITED` with `Retry-After`. If Redis is unavailable
-the limiter **fails open** (logged), so an outage of the limiter doesn't take ordering down.
+Exceeding a limit returns `429 RATE_LIMITED` with `Retry-After`. If Redis doesn't answer within
+500 ms, each process counts for itself until it does (`tomato_rate_limit_fallback_total`). Ordering goes on, and
+the limits still hold per process instead of disappearing.
+
+Open live streams are limited as well, because each one costs memory for as long as it is open: 500 per account
+(`SSE_MAX_PER_USER`, then `429 TOO_MANY_STREAMS`) and 10,000 per API process (`SSE_MAX_CONNECTIONS`, then 503).
 
 ## Evaluation hooks: implications
 
@@ -122,3 +136,4 @@ Therefore an evaluation deployment must:
 - Registering with a password doesn't verify the email address. Google sign-in does.
 - An ID token isn't bound to one page load (no nonce), so a stolen one works until it expires, about an hour.
 - There's no per-user audit log of admin reads, only of state changes.
+- While Redis is unavailable, limits are counted per API process, so several processes together allow more.

@@ -47,6 +47,8 @@ Open four windows side by side for the full story.
   worker in the middle of the evaluator scenario. Run `… down` afterwards to return to the normal app.
 - **System health** (`/ops/system`): queue depths, worker heartbeat, outbox lag, and the
   invariant queries with a re-run button.
+- **A silent rider:** close the rider's tab while they carry an order. The customer's page first says that the position
+  may be out of date (20 s), then takes the arrival time away (60 s). Nobody has to reload.
 - **Swagger:** http://localhost:4100/docs
 
 ## CLI equivalents
@@ -55,4 +57,6 @@ Open four windows side by side for the full story.
 pnpm simulate            # quick run
 pnpm simulate:eval       # 100 riders / 300 orders / 120 s, prints the correctness table
 node scripts/blackbox-probe.mjs   # contract tolerance probe, brief-only client
+node scripts/smoke-test.mjs http://localhost:4100   # the evaluator's workflow in 25 steps, about 3 s
+pnpm bench worker-restart,redis-outage   # crash the worker and stop Redis mid-run, on a throw-away stack
 ```
