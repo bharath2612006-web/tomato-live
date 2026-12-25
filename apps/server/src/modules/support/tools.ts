@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { pool, one } from '../../db/pool';
 import { config } from '../../config';
 import { haversine } from '../../lib/geo';
@@ -7,15 +8,17 @@ import { trackingSnapshot } from '../tracking/routes';
 import { classifyOrder } from './data';
 
 /**
- * Read-only support tools. Identity comes from the authenticated actor, never
- * from the model: every tool resolves the order through ownedOrder(), so a
- * prompt asking about someone else's order gets "not found".
+ * Read-only support tools. Identity comes from the authenticated actor and the order from the
+ * server (resolveOrder), never from the model. The model may repeat that order's id, but any other
+ * id is "not found", even one of the same customer: an answer must not mix two orders.
  */
-export type ToolCtx = { actor: Actor; defaultOrderId: string | null };
+export type ToolCtx = { actor: Actor; orderId: string | null };
 
-async function ownedOrder(ctx: ToolCtx, orderId?: string) {
-  const id = orderId || ctx.defaultOrderId;
-  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+const OrderArg = z.strictObject({ order_id: z.union([z.uuid(), z.literal(''), z.null()]).optional() });
+
+async function ownedOrder(ctx: ToolCtx, asked?: string | null) {
+  const id = ctx.orderId;
+  if (!id || (asked && asked.toLowerCase() !== id)) return null;
   const o = await one(`select id, customer_id from orders where id=$1`, [id]);
   if (!o) return null;
   if (ctx.actor.role !== 'ADMIN' && o.customer_id !== ctx.actor.id) return null;
@@ -25,7 +28,7 @@ async function ownedOrder(ctx: ToolCtx, orderId?: string) {
 const NOT_FOUND = { error: 'ORDER_NOT_FOUND', message: 'No order with that id belongs to this customer.' };
 
 export const TOOL_DEFS = [
-  ['list_my_orders', 'List the customer\'s most recent orders (id, status, restaurant, created_at).', {}],
+  ['list_my_orders', 'List the customer\'s most recent orders. For questions about several orders or their order history.', {}],
   ['get_order_details', 'Order summary: status, payment status, total (paise), restaurant, items, rider name.', { order_id: 'string' }],
   ['get_order_status', 'Current order status and the time of each status change.', { order_id: 'string' }],
   ['get_payment_status', 'Whether payment has succeeded, and when.', { order_id: 'string' }],
@@ -43,11 +46,12 @@ export const openAiTools = TOOL_DEFS.map(([name, description, params]) => ({
   type: 'function' as const,
   function: {
     name, description,
-    parameters: { type: 'object', properties: Object.fromEntries(Object.keys(params).map((k) => [k, { type: 'string', description: 'Order UUID; omit to use the order being discussed.' }])), additionalProperties: false },
+    parameters: { type: 'object', properties: Object.fromEntries(Object.keys(params).map((k) => [k, { type: 'string', description: 'Leave out. Only the order being discussed can be looked up.' }])), additionalProperties: false },
   },
 }));
 
-export async function runTool(ctx: ToolCtx, name: string, args: Record<string, unknown>): Promise<unknown> {
+export async function runTool(ctx: ToolCtx, name: string, args: unknown): Promise<unknown> {
+  if (!TOOL_DEFS.some(([known]) => known === name)) return { error: 'UNKNOWN_TOOL' };
   if (name === 'list_my_orders') {
     const r = await pool.query(
       `select o.id, o.status, o.payment_status, rs.name restaurant, o.created_at from orders o join restaurants rs on rs.id=o.restaurant_id
@@ -55,7 +59,9 @@ export async function runTool(ctx: ToolCtx, name: string, args: Record<string, u
       ctx.actor.role === 'ADMIN' ? [] : [ctx.actor.id]);
     return { orders: r.rows };
   }
-  const id = await ownedOrder(ctx, typeof args.order_id === 'string' ? args.order_id : undefined);
+  const arg = OrderArg.safeParse(args);
+  if (!arg.success) return { error: 'INVALID_ARGUMENTS', message: 'Only order_id (a UUID) is accepted; leave it out for the order being discussed.' };
+  const id = await ownedOrder(ctx, arg.data.order_id);
   if (!id) return NOT_FOUND;
 
   switch (name as ToolName) {

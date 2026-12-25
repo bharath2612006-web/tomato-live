@@ -1,5 +1,6 @@
 import { pool, one } from '../../db/pool';
 import { config } from '../../config';
+import { positionTimeSql } from '../dispatch/eligibility';
 import { classifyDelay } from './delays';
 
 /** Load everything delay classification needs for one order, from real rows. */
@@ -7,7 +8,7 @@ export async function delayInputs(orderId: string) {
   const o = await one(
     `select o.id, o.status, o.payment_status, o.created_at, o.paid_at, o.accepted_at, o.ready_at, o.assigned_at,
             o.picked_up_at, o.delivered_at, rs.prep_minutes, ST_Distance(o.pickup_location, o.dropoff_location)::int trip_m,
-            l.last_seen rider_last_seen,
+            ${positionTimeSql('l')} rider_last_seen,
             (select count(*) from dispatch_offers d where d.order_id=o.id and d.status='EXPIRED') offers_expired,
             (select count(*) from dispatch_offers d where d.order_id=o.id and d.status='REJECTED') offers_rejected,
             (select count(*) from dispatch_events e where e.order_id=o.id and e.type='no_rider') no_rider_events

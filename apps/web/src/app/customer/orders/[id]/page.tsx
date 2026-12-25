@@ -295,7 +295,7 @@ function EtaBasis({ eta }: { eta: Eta }) {
   return (
     <VStack gap={0}>
       <Text type="supporting" hasTabularNumbers>
-        {distance(eta.remaining_m)} left {eta.basis === "road_route" ? "by road" : "(estimated from the straight-line distance)"}{eta.batched && ", on a shared trip"}
+        {distance(eta.remaining_m)} left {eta.basis === "road_route" ? "by road" : "(estimated from the straight-line distance)"}{eta.batched && ". This trip is shared, so your rider may make another stop."}
       </Text>
       {/* The heading already states the stage; the note only adds something when the time is uncertain. */}
       {eta.confidence !== "high" && <Text type="supporting">{eta.note}</Text>}

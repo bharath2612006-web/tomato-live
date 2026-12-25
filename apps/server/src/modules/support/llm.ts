@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { config } from '../../config';
 
 /** Minimal OpenAI-compatible chat-completions client (works with OpenAI, Groq, OpenRouter, Ollama, vLLM...). */
@@ -6,6 +7,16 @@ export type ChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type ToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
+
+// Loose: some providers add fields to a tool call that they expect to get back.
+const Reply = z.object({
+  choices: z.array(z.object({
+    message: z.looseObject({
+      content: z.string().nullish(),
+      tool_calls: z.array(z.looseObject({ id: z.string(), function: z.looseObject({ name: z.string(), arguments: z.string().default('{}') }) })).max(20).nullish(),
+    }),
+  })).min(1),
+});
 
 export const llmEnabled = () => config.LLM_PROVIDER === 'openai' && (!!config.LLM_API_KEY || config.LLM_BASE_URL.includes('localhost') || config.LLM_BASE_URL.includes('11434'));
 
@@ -20,10 +31,10 @@ export async function chat(messages: ChatMessage[], tools: unknown[], timeoutMs:
       body: JSON.stringify({ model: config.LLM_MODEL, messages, tools, tool_choice: 'auto', temperature: 0 }),
     });
     if (!res.ok) throw new Error(`LLM HTTP ${res.status}`);
-    const json: any = await res.json();
-    const msg = json?.choices?.[0]?.message;
-    if (!msg) throw new Error('LLM returned no message');
-    return msg as { content: string | null; tool_calls?: ToolCall[] };
+    const reply = Reply.safeParse(await res.json().catch(() => undefined));
+    if (!reply.success) throw new Error('LLM reply was malformed');
+    const { content, tool_calls } = reply.data.choices[0]!.message;
+    return { content: content ?? null, tool_calls: tool_calls?.map((t) => ({ ...t, type: 'function' }) as ToolCall) };
   } finally {
     clearTimeout(timer);
   }

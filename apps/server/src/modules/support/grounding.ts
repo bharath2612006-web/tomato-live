@@ -1,6 +1,8 @@
 /**
- * Checks a model's answer against what the tools returned. An answer that fails is thrown away and
- * the rule-based answer is sent instead, so a wrong "no" here costs style, never correctness.
+ * Checks a model's text against what the tools returned. The text itself is never shown: the server
+ * writes every answer from tool results (service.ts). A model whose text contradicts them is not
+ * trusted to have picked the right tools either, and the rules choose instead. Patterns cannot catch
+ * every false sentence, which is why correctness does not depend on this check.
  */
 export type ToolTrace = { name: string; args: Record<string, unknown>; result: unknown };
 
@@ -29,7 +31,7 @@ const STATUS_CLAIMS: Array<[claim: string, pattern: RegExp, trueIn: string[]]> =
   ['was READY', re(`\\b(?:was|has been|became) ${ADV}(?:marked )?ready\\b`), ['READY', 'PICKED_UP', 'DELIVERED']],
   ['PICKED_UP', re(`\\bpicked (?:\\w+ ){0,2}up\\b|\\b(?:rider|driver|courier) ${ADV}(?:(?:has )?${ADV}collected|has ${ADV}(?:your|the) (?:order|food))\\b|\\bcollected (?:it|your|the|by)\\b|\\b(?:order|food|it|meal) (?:is|'s) ${ADV}with (?:the|your|a|our) (?:rider|driver|courier)\\b|\\b(?:has )?left the (?:restaurant|kitchen)\\b`), ['PICKED_UP', 'DELIVERED']],
   ['on the way to the customer', re(`\\bout for delivery\\b|\\b(?:on (?:its|the|their|his|her) way|heading|headed|coming) to you\\b|\\b(?:order|food) is ${ADV}on (?:its|the) way\\b`), ['PICKED_UP']],
-  ['DELIVERED', re(`\\b(?:has been|was|is|got) ${ADV}delivered\\b|\\bdelivered (?:it|your order)\\b|\\b(?:order|food|it) (?:has )?${ADV}arrived\\b`), ['DELIVERED']],
+  ['DELIVERED', re(`\\b(?:has been|was|is|got) ${ADV}delivered\\b|\\bdelivered (?:it|your order)\\b|\\b(?:order|food|it) (?:has )?${ADV}arrived\\b|\\b(?:on|at|outside) your door(?:step)?\\b|\\breached (?:you|your \\w+)\\b|\\bhanded (?:\\w+ ){0,3}to you\\b`), ['DELIVERED']],
   ['CANCELLED', re(`\\b(?:has been|was|is|got) ${ADV}cancell?ed\\b`), ['CANCELLED']],
 ];
 const STATUS_WORD = /\bstatus(?: is|:)? (?:now |currently )?["'*`]*(placed|accepted|ready|picked[ _]up|delivered|cancell?ed)\b/i;
