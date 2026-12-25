@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type Role, type Session } from "./api";
+import { api, type ApiError, type Role, type Session } from "./api";
 import { dropSession, readSessions, saveSession, subscribe, type Store } from "./auth-store";
 
 /** Real logins, kept per role so the ops, kitchen, rider and customer views can run side by side. */
@@ -10,6 +10,8 @@ type Ctx = {
   ready: boolean;
   sessions: Store;
   login: (email: string, password: string) => Promise<Session>;
+  /** Demo accounts that refused the published password: this site gave them a password of its own. */
+  privateDemos: string[];
   logout: (role: Role) => void;
   /** Signs in, or creates the customer account. `password` connects Google to an existing account. */
   google: (credential: string, password?: string) => Promise<Session>;
@@ -32,7 +34,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     cache.removeQueries({ type: "inactive" }); // or the previous account's orders could show under this one
     return saveSession(r);
   }, [cache]);
-  const login = useCallback(async (email: string, password: string) => start(await api("/api/auth/login", { body: { email, password } })), [start]);
+  const [privateDemos, setPrivateDemos] = useState<string[]>([]);
+  const login = useCallback(async (email: string, password: string) => {
+    try {
+      return start(await api("/api/auth/login", { body: { email, password } }));
+    } catch (e) {
+      if (password === DEMO_PASSWORD && (e as ApiError).status === 401) setPrivateDemos((all) => [...all, email]);
+      throw e;
+    }
+  }, [start]);
   const google = useCallback(async (credential: string, password?: string) => start(await api("/api/auth/google", { body: { credential, password } })), [start]);
   const logout = useCallback((role: Role) => {
     dropSession(role);
@@ -40,7 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void api("/api/auth/logout", { body: { role } }).catch(() => undefined);
   }, []);
 
-  const value = useMemo(() => ({ ready, sessions, login, logout, google }), [ready, sessions, login, logout, google]);
+  const value = useMemo(() => ({ ready, sessions, login, privateDemos, logout, google }), [ready, sessions, login, privateDemos, logout, google]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
@@ -63,5 +73,8 @@ export const DEMO_ACCOUNTS: Array<{ role: Role; email: string; name: string; hom
   { role: "RESTAURANT", email: "dosa@demo.tomato.live", name: "Dosa Junction (kitchen)", home: "/restaurant", blurb: "Accept, prepare and hand over orders" },
   { role: "RIDER", email: "ravi@demo.tomato.live", name: "Ravi (rider)", home: "/rider", blurb: "Go online, take offers, pick up and deliver" },
 ];
+
+/** A demo account whose password is private here: its page asks for it. */
+export const wantsOwnPassword = (a: { role: Role }, e: unknown) => a.role === "ADMIN" && (e as ApiError).status === 401;
 
 export const ROLE_HOME: Record<Role, string> = { ADMIN: "/ops", CUSTOMER: "/customer", RESTAURANT: "/restaurant", RIDER: "/rider" };

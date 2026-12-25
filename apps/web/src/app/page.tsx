@@ -19,7 +19,7 @@ import { RoleShell } from "@/components/shell/role-shell";
 import { API_URL, api } from "@/lib/api";
 import { restaurantPhoto } from "@/lib/dishes";
 import { useNotify } from "@/lib/notify";
-import { DEMO_ACCOUNTS, DEMO_PASSWORD, useSessions } from "@/lib/session";
+import { DEMO_ACCOUNTS, DEMO_PASSWORD, useSessions, wantsOwnPassword } from "@/lib/session";
 
 const APPS = {
   ADMIN: { icon: LayoutGrid, title: "Operations" },
@@ -47,7 +47,8 @@ export default function Home() {
       await login(a.email, DEMO_PASSWORD);
       router.push(to);
     } catch (e) {
-      notify.error(e);
+      if (wantsOwnPassword(a, e)) router.push(to);
+      else notify.error(e);
     } finally {
       setBusy(null);
     }
@@ -100,7 +101,7 @@ export default function Home() {
                   ))}
                 </HStack>
                 <Text type="supporting">
-                  Demo accounts use the password {DEMO_PASSWORD} and exist only in local and evaluation setups. Or <Link href="/signin" type="supporting">use your own account</Link>.{" "}
+                  Demo accounts use the password {DEMO_PASSWORD} and exist only in local and evaluation setups. A public site can keep the Operations password private. Or <Link href="/signin" type="supporting">use your own account</Link>.{" "}
                   <Link href={`${API_URL}/docs`} target="_blank" type="supporting">API docs</Link>, <Link href="/food/CREDITS.md" target="_blank" type="supporting">photo credits</Link>
                 </Text>
               </VStack>

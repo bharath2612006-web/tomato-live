@@ -7,7 +7,7 @@ import { LogIn, LogOut, Moon, Sun, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMode } from "@/lib/mode";
 import { useNotify } from "@/lib/notify";
-import { DEMO_ACCOUNTS, DEMO_PASSWORD, useSessions } from "@/lib/session";
+import { DEMO_ACCOUNTS, DEMO_PASSWORD, useSessions, wantsOwnPassword } from "@/lib/session";
 
 /** Account menu: demo roles (every entry performs a real /api/auth/login), color mode and sign-out. */
 export function AccountMenu() {
@@ -18,13 +18,14 @@ export function AccountMenu() {
   const notify = useNotify();
   const signedIn = DEMO_ACCOUNTS.filter((a) => sessions[a.role]);
 
-  async function go(email: string, home: string) {
+  async function go(a: (typeof DEMO_ACCOUNTS)[number]) {
     try {
-      const s = await login(email, DEMO_PASSWORD);
+      const s = await login(a.email, DEMO_PASSWORD);
       notify.info(`Signed in as ${s.user.name}`);
-      router.push(home);
+      router.push(a.home);
     } catch (e) {
-      notify.error(e);
+      if (wantsOwnPassword(a, e)) router.push(a.home);
+      else notify.error(e);
     }
   }
 
@@ -43,7 +44,7 @@ export function AccountMenu() {
               label={s ? s.user.name : a.name}
               description={a.blurb}
               endContent={s ? <Text type="supporting" color="secondary">Signed in</Text> : undefined}
-              onClick={() => (s ? router.push(a.home) : void go(a.email, a.home))}
+              onClick={() => (s ? router.push(a.home) : void go(a))}
             />
           );
         })}

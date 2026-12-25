@@ -23,10 +23,12 @@ type Linking = { credential: string; email: string };
 /** Email and password for every role; Google for customers, where the first sign-in creates the account. */
 export function SignIn({ role, own = false, onDone }: { role: Role; own?: boolean; onDone?: () => void }) {
   const demo = DEMO_ACCOUNTS.find((a) => a.role === role)!;
-  const { login, google } = useSessions();
+  const { login, google, privateDemos } = useSessions();
   const notify = useNotify();
   const [email, setEmail] = useState(own ? "" : demo.email);
-  const [password, setPassword] = useState(own ? "" : DEMO_PASSWORD);
+  const isPrivate = privateDemos.includes(demo.email);
+  const demoPassword = own || isPrivate ? "" : DEMO_PASSWORD;
+  const [password, setPassword] = useState(demoPassword);
   const [linking, setLinking] = useState<Linking | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -53,7 +55,10 @@ export function SignIn({ role, own = false, onDone }: { role: Role; own?: boolea
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    void run(() => (linking ? google(linking.credential, password) : login(email, password))).catch(notify.error);
+    void run(() => (linking ? google(linking.credential, password) : login(email, password))).catch((err) => {
+      if (password === DEMO_PASSWORD) setPassword(""); // it is not this account's password: ask, do not offer it again
+      notify.error(err);
+    });
   }
 
   return (
@@ -64,7 +69,7 @@ export function SignIn({ role, own = false, onDone }: { role: Role; own?: boolea
             <LogoMark size={36} />
             <VStack gap={0}>
               <Heading level={1} type="display-3">{linking ? "Connect Google" : "Sign in"}</Heading>
-              <Text color="secondary">{linking ? linking.email : own ? "Use your own customer account." : `This page needs a ${role.toLowerCase()} account.`}</Text>
+              <Text color="secondary">{linking ? linking.email : own ? "Use your own customer account." : `This page needs ${role === "ADMIN" ? "an" : "a"} ${role.toLowerCase()} account.`}</Text>
             </VStack>
           </HStack>
           {linking && <Text>You already have an account with this email. Enter its password once, and Google will open the same account from now on.</Text>}
@@ -74,10 +79,10 @@ export function SignIn({ role, own = false, onDone }: { role: Role; own?: boolea
               {!linking && <TextInput label="Email" type="email" autoComplete="username" value={email} onChange={setEmail} isRequired />}
               <TextInput label="Password" type="password" autoComplete="current-password" value={password} onChange={setPassword} isRequired />
               <Button type="submit" variant="primary" label={linking ? "Connect and sign in" : "Sign in"} isLoading={busy} width="100%" />
-              {linking && <Button variant="ghost" label="Back" width="100%" onClick={() => { setLinking(null); setPassword(own ? "" : DEMO_PASSWORD); }} />}
+              {linking && <Button variant="ghost" label="Back" width="100%" onClick={() => { setLinking(null); setPassword(demoPassword); }} />}
             </FormLayout>
           </form>
-          {!own && !linking && <Text type="supporting">The local demo account is filled in for you. It exists only in local and evaluation setups.</Text>}
+          {!own && !linking && <Text type="supporting">{isPrivate ? "This site has its own password for this account. Ask its owner, or use another demo app." : "The local demo account is filled in for you. It exists only in local and evaluation setups."}</Text>}
         </VStack>
       </Card>
     </Center>
