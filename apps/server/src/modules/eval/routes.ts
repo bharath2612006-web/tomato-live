@@ -20,7 +20,7 @@ export async function evalRoutes(app: FastifyInstance) {
     preHandler: limited('evalActors'),
     schema: doc({
       tags: ['Evaluation'], summary: 'Create test actors near a point (ENABLE_EVAL_ENDPOINTS=true)', auth: false, body: ActorsBody,
-      description: 'Creates riders (online, with a fresh location within ~2 km), restaurants (with a small menu) and customers (with a saved delivery location). Tokens are JWTs usable as `Authorization: Bearer <token>`. The route exists only with the setting above; otherwise 404.',
+      description: 'Creates restaurants at `near` (within 150 m, with a small menu), and riders (online, with a fresh location) and customers (with a saved delivery location) within 2 km of it. Optional `radius_m` spreads all three over that radius instead. Tokens are JWTs usable as `Authorization: Bearer <token>`. The route exists only with the setting above; otherwise 404.',
       example: { riders: 100, restaurants: 10, customers: 200, near: { lat: 12.9716, lng: 77.5946 }, rider_capacity: 2 },
       response: { 201: { description: 'Actors', example: { riders: [{ id: '…', token: 'eyJ…', capacity: 2 }], restaurants: [{ id: '…', token: 'eyJ…' }], customers: [{ id: '…', token: 'eyJ…' }] } } },
     }),

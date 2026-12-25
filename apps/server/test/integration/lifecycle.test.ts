@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { pool } from '../../src/db/pool';
 import { api, actors, dispatch, expectStatus, invariantsOk, pay, placeOrder, readyOrder, riderLoad, uniqueCenter } from '../helpers';
 import { drainOutbox } from '../../src/worker/relay';
+import { haversine } from '../../src/lib/geo';
 
 afterAll(async () => { await invariantsOk(); });
 
@@ -127,6 +128,20 @@ describe('full lifecycle through the dispatch worker', () => {
     expectStatus(await api('POST', `/api/riders/${near!.id}/offers/${off.offer_id}/reject`, { token: near!.token, body: {} }), 200);
     expect(await riderLoad(near!.id)).toBe(0);
     expect(await dispatch(o.id)).toMatchObject({ result: 'offered', rider_id: mid!.id });
+  });
+
+  it('actors made without a radius: restaurants are at `near`, so the rider closest to it is the nearest one', async () => {
+    const center = uniqueCenter();
+    const { body } = await api('POST', '/api/eval/actors', { body: { riders: 3, restaurants: 20, customers: 1, near: center, rider_capacity: 2 } });
+    for (const r of body.restaurants) expect(haversine(center, r.location)).toBeLessThanOrEqual(151);
+    // 50 m, 500 m and 1 km from `near`, each in another direction.
+    const [close, mid, far] = body.riders;
+    for (const [rd, north, east] of [[close, 50, 0], [mid, 0, 500], [far, -1000, 0]]) {
+      const at = { lat: center.lat + north / 111_195, lng: center.lng + east / (111_195 * Math.cos((center.lat * Math.PI) / 180)) };
+      expectStatus(await api('POST', `/api/riders/${rd.id}/location`, { token: rd.token, body: at }), 202);
+    }
+    const o = await readyOrder(body.customers[0], body.restaurants[0]);
+    expect(await dispatch(o.id)).toMatchObject({ result: 'offered', rider_id: close.id });
   });
 
   it('excludes offline (silent > 60 s) and unavailable riders, then recovers when one comes back', async () => {

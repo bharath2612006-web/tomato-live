@@ -9,15 +9,19 @@ const DISHES = [
   ['Filter Coffee', 4500], ['Margherita Pizza', 29000], ['Hakka Noodles', 19000], ['Gulab Jamun', 9000],
 ] as const;
 
+/** Restaurants stand at `near`, because the search for riders starts there: "near" is then where the food is. */
+const RESTAURANTS_WITHIN_M = 150;
+
 /**
  * Bulk-create actors with one transaction and multi-row inserts (fast enough
- * for hundreds of actors). Used by /api/eval/actors and the simulator.
+ * for hundreds of actors). Used by /api/eval/actors and the simulator. A radius_m spreads all of them over that area;
+ * without one, restaurants are at `near` and riders and customers within 2 km.
  */
 export async function createActors(o: { riders: number; restaurants: number; customers: number; near: LatLng; rider_capacity: number; radius_m?: number; tag: string }) {
   const radius = o.radius_m ?? 2000;
-  const mk = (n: number, role: string, prefix: string) => Array.from({ length: n }, (_, i) => ({ id: randomUUID(), role, name: `${prefix} ${i + 1}`, p: jitter(o.near, radius) }));
+  const mk = (n: number, role: string, prefix: string, within = radius) => Array.from({ length: n }, (_, i) => ({ id: randomUUID(), role, name: `${prefix} ${i + 1}`, p: jitter(o.near, within) }));
   const riders = mk(o.riders, 'RIDER', 'Rider');
-  const restaurants = mk(o.restaurants, 'RESTAURANT', 'Kitchen');
+  const restaurants = mk(o.restaurants, 'RESTAURANT', 'Kitchen', o.radius_m ?? RESTAURANTS_WITHIN_M);
   const customers = mk(o.customers, 'CUSTOMER', 'Customer');
   const all = [...riders, ...restaurants, ...customers];
 
