@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { pool } from '../../src/db/pool';
 import { config } from '../../src/config';
-import { dispatchOrder, expireOffer, expireOverdueOffers } from '../../src/modules/dispatch/engine';
+import { dispatchOrder, expireOffer, expireOverdueOffers, releaseSilentRiders } from '../../src/modules/dispatch/engine';
 import { dispatchQueue } from '../../src/lib/queues';
 import { drainOutbox } from '../../src/worker/relay';
 import { api, actors, dispatch, expectStatus, invariantsOk, readyOrder, riderLoad, uniqueCenter } from '../helpers';
@@ -31,7 +31,7 @@ async function expectReleased(x: Awaited<ReturnType<typeof offered>>) {
   expect((await pool.query(`select count(*) n from rider_assignments where order_id=$1`, [x.o.id])).rows[0].n).toBe(0);
 }
 
-describe('accepting needs a rider who is available right now', () => {
+describe('accepting needs a rider who is switched on', () => {
   it('refuses a rider who went offline by hand after the offer, frees the slot and searches again', async () => {
     const x = await offered(2);
     expectStatus(await available(x.rd, false), 200);
@@ -50,19 +50,22 @@ describe('accepting needs a rider who is available right now', () => {
     expect(await riderLoad(x.rd.id)).toBe(0);
   });
 
-  it('refuses a rider whose location crossed the offline limit after the offer', async () => {
+  it('accepts within the 30 s even if the last location is over 60 s old by then: accepting is contact', async () => {
     const x = await offered();
-    await silentFor(x.rd.id, config.RIDER_OFFLINE_AFTER_SECONDS + 1);
-    const r = await accept(x.rd, x.offerId);
-    expect([r.status, r.body.error?.code, r.body.error?.details?.reason]).toEqual([409, 'RIDER_NOT_AVAILABLE', 'stale_location']);
-    await expectReleased(x);
-  });
-
-  it('still accepts just inside the offline limit', async () => {
-    const x = await offered();
-    await silentFor(x.rd.id, config.RIDER_OFFLINE_AFTER_SECONDS - 5);
+    // The oldest it can be: offered just before 60 s of silence, answered just before the offer ends.
+    await silentFor(x.rd.id, config.RIDER_OFFLINE_AFTER_SECONDS + config.OFFER_TTL_SECONDS - 1);
     expect((await accept(x.rd, x.offerId)).status).toBe(200);
     expect(await riderLoad(x.rd.id)).toBe(1);
+    expect(await orderRow(x.o.id)).toMatchObject({ status: 'READY', rider_id: x.rd.id });
+    // The time to pick up starts with the accept, so the order isn't taken back at once.
+    expect(await releaseSilentRiders()).not.toContain(x.o.id);
+  });
+
+  it('a silent rider still gets no new offers', async () => {
+    const a = await actors({ riders: 1, near: uniqueCenter() });
+    await silentFor(a.riders[0]!.id, config.RIDER_OFFLINE_AFTER_SECONDS + 1);
+    const o = await readyOrder(a.customers[0]!, a.restaurants[0]!);
+    expect((await dispatch(o.id)).result).toBe('no_rider');
   });
 
   it('queues the order for dispatch again through the outbox, not in the request', async () => {

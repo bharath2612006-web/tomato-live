@@ -8,7 +8,7 @@ import { locationPings, offersTotal } from '../../lib/metrics';
 import { config } from '../../config';
 import { enqueueKick } from '../../lib/queues';
 import { closePendingOffers } from '../dispatch/capacity';
-import { freshSql, positionTimeSql, whyUnavailable } from '../dispatch/eligibility';
+import { freshSql, positionTimeSql, isSwitchedOn } from '../dispatch/eligibility';
 import { CH, activeOrdersFor, fanOutLocation } from '../tracking/live';
 import { legsBetween, pathThrough } from '../../lib/routing';
 import { planRoute } from '../dispatch/route-planner';
@@ -150,18 +150,14 @@ export async function acceptOffer(riderId: string, offerId: string) {
       return { ok: false, status: 409, code: 'ORDER_NOT_AVAILABLE', message: `Order is ${o.status}${o.rider_id ? ' and already assigned' : ''}.` };
     }
 
-    // The rider may have gone offline or silent since the offer was made. The offer is closed as CANCELLED,
+    // The rider may have gone offline since the offer was made. The offer is closed as CANCELLED,
     // not REJECTED: they did not refuse the order and may be asked again once they are back.
-    const unavailable = await whyUnavailable(tx, riderId);
-    if (unavailable) {
+    if (!(await isSwitchedOn(tx, riderId))) {
       await closePendingOffers(tx, o.id, 'CANCELLED', { offerId });
-      await tx.query(`insert into dispatch_events(order_id, rider_id, offer_id, type, details) values ($1,$2,$3,'offer_cancelled',$4)`, [o.id, riderId, offerId, JSON.stringify({ by: 'accept', reason: unavailable })]);
+      await tx.query(`insert into dispatch_events(order_id, rider_id, offer_id, type, details) values ($1,$2,$3,'offer_cancelled',$4)`, [o.id, riderId, offerId, JSON.stringify({ by: 'accept', reason: 'offline' })]);
       await tx.query(`update orders set next_dispatch_at = clock_timestamp() where id=$1`, [o.id]);
-      await emit(tx, { type: 'offer.cancelled', order_id: o.id, rider_id: riderId, data: { offer_id: offerId, reason: `rider_${unavailable}`, redispatch: true } });
-      return {
-        ok: false, status: 409, code: 'RIDER_NOT_AVAILABLE', details: { reason: unavailable },
-        message: unavailable === 'offline' ? 'You are offline. Go online to accept orders.' : `No location received for over ${config.RIDER_OFFLINE_AFTER_SECONDS} seconds. Send your location to accept orders.`,
-      };
+      await emit(tx, { type: 'offer.cancelled', order_id: o.id, rider_id: riderId, data: { offer_id: offerId, reason: 'rider_offline', redispatch: true } });
+      return { ok: false, status: 409, code: 'RIDER_NOT_AVAILABLE', details: { reason: 'offline' }, message: 'You are offline. Go online to accept orders.' };
     }
 
     // Convert the reservation into an assignment (load unchanged).

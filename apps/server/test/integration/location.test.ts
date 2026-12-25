@@ -40,7 +40,7 @@ describe('GPS freshness is not the same as being connected', () => {
     expect(await dispatch(o.id)).toMatchObject({ result: 'offered', rider_id: r.id });
   });
 
-  it('older fixes show the rider is connected, but do not renew the position or the right to accept', async () => {
+  it('older fixes show the rider is connected, but do not renew the position; an offer they hold can still be accepted', async () => {
     const { r, near, order } = await one();
     const t = Date.now();
     await ping(r, { ...near, recorded_at: t });
@@ -51,7 +51,7 @@ describe('GPS freshness is not the same as being connected', () => {
     expect((await ping(r, { lat: near.lat + 0.01, lng: near.lng, recorded_at: t - 70_000 })).body).toMatchObject({ applied: false, online: false, gps: 'stale' });
     expect((await row(r.id)).lat).toBeCloseTo(near.lat, 6);
     const acc = await api('POST', `/api/riders/${r.id}/offers/${d.offer_id}/accept`, { token: r.token });
-    expect([acc.status, acc.body.error?.details?.reason]).toEqual([409, 'stale_location']);
+    expect(acc.status).toBe(200);
   });
 
   it('manually offline: a ping never says online, and does not start a search', async () => {

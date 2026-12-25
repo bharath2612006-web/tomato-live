@@ -78,7 +78,7 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
      guarded update (releasing the slot once), make the order due for redispatch, and
      return `409 OFFER_EXPIRED`;
    - order not READY or already has a rider → close the offer and return `409 ORDER_NOT_AVAILABLE`;
-   - rider offline by hand, or no recent position (`whyUnavailable()`, under the rider's row lock) →
+   - rider switched offline (`isSwitchedOn()`, under the rider's row lock) →
      close the offer, free the slot, make the order due again and return `409 RIDER_NOT_AVAILABLE`.
 6. `UPDATE dispatch_offers SET status='ACCEPTED' … WHERE status='PENDING' AND expires_at > t.now`,
    where `t.now` is one clock reading that is also stored as `responded_at`. An accept landing

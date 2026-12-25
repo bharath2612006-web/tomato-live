@@ -74,7 +74,7 @@ export async function riderRoutes(app: FastifyInstance) {
     preHandler: [authenticate, requireRole('RIDER'), limited('offerAnswers')],
     schema: doc({
       tags: ['Riders'], summary: 'Accept an offer', params: OfferParams,
-      description: '200 on success (repeat accepts by the same rider return 200 with `idempotent_replay: true`). 409 `OFFER_EXPIRED` if past `expires_at` by the database clock (even if the expiry job has not run), 409 `OFFER_NOT_AVAILABLE` / `ORDER_NOT_AVAILABLE` if rejected, cancelled or already assigned. 409 `RIDER_NOT_AVAILABLE` (`details.reason`: `offline` or `stale_location`) if the rider went offline, or sent no location for 60 s, after the offer was made; the offer is withdrawn and the order moves on. 404 if the offer belongs to another rider.',
+      description: '200 on success (repeat accepts by the same rider return 200 with `idempotent_replay: true`). 409 `OFFER_EXPIRED` if past `expires_at` by the database clock (even if the expiry job has not run), 409 `OFFER_NOT_AVAILABLE` / `ORDER_NOT_AVAILABLE` if rejected, cancelled or already assigned. 409 `RIDER_NOT_AVAILABLE` if the rider switched offline after the offer was made; the offer is withdrawn and the order moves on. 404 if the offer belongs to another rider.',
       response: { 200: { description: 'Assigned', example: { offer_id: '…', order_id: '…', rider_id: '…', assignment_id: '…', status: 'ACCEPTED', idempotent_replay: false } } },
       errors: { 404: '`OFFER_NOT_FOUND`', 409: '`OFFER_EXPIRED`, `OFFER_NOT_AVAILABLE`, `ORDER_NOT_AVAILABLE` or `RIDER_NOT_AVAILABLE`' },
     }),
