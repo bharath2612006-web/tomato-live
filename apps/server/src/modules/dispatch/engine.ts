@@ -2,9 +2,10 @@ import { pool, withTx, type Tx } from '../../db/pool';
 import { config } from '../../config';
 import { emit } from '../../lib/outbox';
 import { logger } from '../../lib/logger';
-import { offersTotal } from '../../lib/metrics';
+import { dispatchTier, offersTotal } from '../../lib/metrics';
 import { applyTransition } from '../orders/service';
 import { closePendingOffers, releaseAssignment } from './capacity';
+import { freshSql } from './eligibility';
 import { checkBatch, type BatchCheck, type Job } from './route-planner';
 import { zoneDecision } from './surge';
 
@@ -21,6 +22,8 @@ import { zoneDecision } from './surge';
  *    after waiting for a concurrent writer, and CHECK (load <= capacity) is the
  *    final backstop. Pending offers count toward load, so a rider can never
  *    hold more offers + assignments than capacity.
+ *  - Whether the order fits the rider's trip is judged again once their row is
+ *    locked, against everything committed before that moment.
  */
 
 export type DispatchResult =
@@ -33,6 +36,10 @@ type Candidate = { id: string; load: number; capacity: number; distance_m: numbe
 
 const OFFLINE = () => config.RIDER_OFFLINE_AFTER_SECONDS;
 
+/** Riders are read nearest first, a page at a time, until one fits; the bound keeps the order row's lock short. */
+const PAGE = 20;
+const MAX_PAGES = 10;
+
 async function findCandidates(tx: Tx, pickup: { lat: number; lng: number }, radiusM: number, exclude: string[]) {
   // KNN over the GiST index (<->), bounded by ST_DWithin; freshness uses the DB clock.
   const r = await tx.query<Candidate>(
@@ -43,13 +50,13 @@ async function findCandidates(tx: Tx, pickup: { lat: number; lng: number }, radi
        join riders r on r.id = l.rider_id
        cross join (select ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography pt) p
       where ST_DWithin(l.location, p.pt, $3)
-        and l.last_seen > clock_timestamp() - make_interval(secs => $4)
+        and ${freshSql('l', '$4')}
         and r.status = 'ONLINE'
         and r.load < r.capacity
         and not (r.id = any($5::uuid[]))
       order by l.location <-> p.pt
-      limit 20`,
-    [pickup.lng, pickup.lat, radiusM, OFFLINE(), exclude],
+      limit $6`,
+    [pickup.lng, pickup.lat, radiusM, OFFLINE(), exclude, PAGE],
   );
   return r.rows;
 }
@@ -74,6 +81,33 @@ async function riderJobs(tx: Tx, riderIds: string[]) {
     m.set(row.rider_id, list);
   }
   return m;
+}
+
+/** How the order fits a rider who already holds some; undefined for a rider who holds none, or with batching off. */
+const fit = (c: Candidate, held: Job[], job: Job): BatchCheck | undefined =>
+  config.BATCHING_ENABLED && held.length
+    ? checkBatch({ lat: c.lat, lng: c.lng }, held, job, { maxDetourM: config.BATCH_MAX_DETOUR_M, maxPickupGapM: config.BATCH_MAX_PICKUP_GAP_M, maxDelayMin: config.BATCH_MAX_DELAY_MIN })
+    : undefined;
+
+/**
+ * Take one slot of this rider. 'gone': they filled up or went offline since the search. 'poor_fit': they took
+ * another order since the search and this one no longer fits. In both cases rolling back to the savepoint returns
+ * the slot and unlocks their row, so a worker never holds one rider while waiting for the next.
+ */
+async function reserveSlot(tx: Tx, c: Candidate, job: Job, anyFit: boolean) {
+  await tx.query('savepoint slot');
+  const giveBack = () => tx.query('rollback to savepoint slot');
+  const r = await tx.query<{ load: number }>(
+    `update riders r set load = load + 1
+      where r.id = $1 and r.load < r.capacity and r.status = 'ONLINE'
+        and exists (select 1 from rider_locations l where l.rider_id = r.id and ${freshSql('l', '$2')})
+      returning load`, [c.id, OFFLINE()]);
+  if (!r.rowCount) { await giveBack(); return 'gone' as const; }
+  const load = r.rows[0]!.load;
+  // A new statement, so it sees every order this rider was given before we got their row.
+  const batch = load > 1 && config.BATCHING_ENABLED ? fit(c, (await riderJobs(tx, [c.id])).get(c.id) ?? [], job) : undefined;
+  if (batch && !batch.compatible && !anyFit) { await giveBack(); return 'poor_fit' as const; }
+  return { batch, tier: batch ? (batch.compatible ? 'batch_compatible' : 'capacity_fallback') : load > 1 ? 'batching_off' : 'idle' };
 }
 
 export async function dispatchOrder(orderId: string, reason = 'event'): Promise<DispatchResult> {
@@ -111,12 +145,13 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
     // Fairness: skip riders who already rejected this order, let it expire, or lost it by going silent.
     const tried = (await tx.query(`select distinct rider_id from dispatch_offers where order_id=$1 and status in ('REJECTED','EXPIRED','ACCEPTED')`, [orderId])).rows.map((r) => r.rider_id);
     const pickup = { lat: o.plat, lng: o.plng };
-    let candidates = await findCandidates(tx, pickup, surge.radius_m, tried);
+    let excluded: string[] = [...tried];
+    let candidates = await findCandidates(tx, pickup, surge.radius_m, excluded);
     let secondRound = false;
     if (!candidates.length && tried.length) {
       // Everyone nearby has seen it: allow riders who merely timed out, and one who lost the order if
       // they have sent a location since the search restarted. Never those who rejected.
-      const excluded = (await tx.query(
+      excluded = (await tx.query(
         `select distinct f.rider_id from dispatch_offers f join orders o on o.id=f.order_id
          where f.order_id=$1 and (f.status='REJECTED' or (f.status='ACCEPTED'
            and not exists (select 1 from rider_locations l where l.rider_id=f.rider_id and l.last_seen > o.waiting_since)))`, [orderId])).rows.map((r) => r.rider_id);
@@ -124,49 +159,42 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
       secondRound = true;
     }
 
-    // Batching: riders already carrying orders are checked against their
-    // route (detour, pickup gap, delay). Idle riders and route-compatible busy
-    // riders are ranked first, nearest first; incompatible busy riders come
-    // after them, so free capacity is never left unused while an order waits.
-    const busy = candidates.filter((c) => c.load > 0).map((c) => c.id);
-    const jobs = config.BATCHING_ENABLED ? await riderJobs(tx, busy) : new Map<string, Job[]>();
-    const newJob: Job = { order_id: o.id, picked: false, pickup, dropoff: { lat: o.dlat, lng: o.dlng } };
-    const batchInfo = new Map<string, BatchCheck>();
-    const preferred: Candidate[] = [];
+    // Idle riders and busy riders whose trip this order fits (detour, pickup gap, delay) come first, nearest
+    // first, however many pages away. Busy riders it does not fit are the fallback, so a free slot is
+    // never left unused while food waits.
+    const job: Job = { order_id: o.id, picked: false, pickup, dropoff: { lat: o.dlat, lng: o.dlng } };
     const fallback: Candidate[] = [];
-    for (const c of candidates) {
-      const existing = jobs.get(c.id) ?? [];
-      if (c.load === 0 || !config.BATCHING_ENABLED || !existing.length) { preferred.push(c); continue; }
-      const chk = checkBatch({ lat: c.lat, lng: c.lng }, existing, newJob, {
-        maxDetourM: config.BATCH_MAX_DETOUR_M, maxPickupGapM: config.BATCH_MAX_PICKUP_GAP_M, maxDelayMin: config.BATCH_MAX_DELAY_MIN,
-      });
-      batchInfo.set(c.id, chk);
-      (chk.compatible ? preferred : fallback).push(c);
+    let considered = 0;
+    let chosen: { c: Candidate; batch?: BatchCheck; tier: string } | undefined;
+    for (let page = 0; page < MAX_PAGES && candidates.length && !chosen; page++) {
+      considered += candidates.length;
+      excluded.push(...candidates.map((c) => c.id));
+      const held = config.BATCHING_ENABLED ? await riderJobs(tx, candidates.filter((c) => c.load > 0).map((c) => c.id)) : new Map<string, Job[]>();
+      for (const c of candidates) {
+        const slot = fit(c, held.get(c.id) ?? [], job)?.compatible === false ? 'poor_fit' : await reserveSlot(tx, c, job, false);
+        if (slot === 'poor_fit') fallback.push(c);
+        else if (slot !== 'gone') { chosen = { c, ...slot }; break; }
+      }
+      if (!chosen) candidates = candidates.length < PAGE ? [] : await findCandidates(tx, pickup, surge.radius_m, excluded);
     }
-    const eligible = [...preferred, ...fallback]; // each list keeps nearest-first order
+    for (const c of fallback) {
+      if (chosen) break;
+      const slot = await reserveSlot(tx, c, job, true);
+      if (typeof slot === 'object') chosen = { c, ...slot };
+    }
 
-    for (const c of eligible) {
-      // Atomic reservation. 0 rows => rider filled up / went offline meanwhile; try next.
-      const reserved = await tx.query(
-        `update riders r set load = load + 1
-          where r.id = $1 and r.load < r.capacity and r.status = 'ONLINE'
-            and exists (select 1 from rider_locations l where l.rider_id = r.id and l.last_seen > clock_timestamp() - make_interval(secs => $2))
-          returning load, capacity`,
-        [c.id, OFFLINE()],
-      );
-      if (!reserved.rowCount) continue;
-
-      const batch = batchInfo.get(c.id);
+    if (chosen) {
+      const { c, batch, tier } = chosen;
       const decision = {
         rule: 'nearest_eligible',
         reason,
         distance_m: c.distance_m,
-        candidates_considered: candidates.length,
+        candidates_considered: considered,
         excluded_previous: tried.length,
         second_round: secondRound,
         radius_m: surge.radius_m,
         surge: { level: surge.level, ratio: surge.ratio, explanation: surge.explanation },
-        tier: batch ? (batch.compatible ? 'batch_compatible' : 'capacity_fallback') : 'idle',
+        tier,
         ...(batch ? { batch: { compatible: batch.compatible, extra_m: batch.extra_m, detour_m: batch.detour_m, pickup_gap_m: batch.pickup_gap_m, max_delay_min: batch.max_delay_min, reason: batch.reason } } : {}),
       };
       const offer = (await tx.query(
@@ -182,6 +210,7 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
         data: { offer_id: offer.id, expires_at: offer.expires_at, distance_m: c.distance_m, batch: !!batch?.compatible, surge_level: surge.level },
       });
       offersTotal.inc({ outcome: 'created' });
+      dispatchTier.inc({ tier });
       return { result: 'offered', offer_id: offer.id, rider_id: c.id, distance_m: c.distance_m, batch: !!batch?.compatible };
     }
 
@@ -195,7 +224,7 @@ export async function dispatchOrder(orderId: string, reason = 'event'): Promise<
     // Log the first few and then every 10th miss to keep the audit trail bounded.
     if (o.dispatch_attempts < 3 || o.dispatch_attempts % 10 === 0) {
       await tx.query(`insert into dispatch_events(order_id, type, details) values ($1,'no_rider',$2)`, [o.id, JSON.stringify({
-        candidates_in_radius: candidates.length, preferred: preferred.length, fallback: fallback.length, radius_m: surge.radius_m, surge_level: surge.level, retry_in_ms: delay,
+        candidates_in_radius: considered, fallback: fallback.length, radius_m: surge.radius_m, surge_level: surge.level, retry_in_ms: delay,
       })]);
     }
     return { result: 'no_rider', next_attempt_in_ms: delay, radius_m: surge.radius_m };

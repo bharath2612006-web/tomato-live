@@ -3,6 +3,7 @@ import { pool } from '../../db/pool';
 import { redis } from '../../lib/redis';
 import { config } from '../../config';
 import { zoneOf } from '../../lib/geo';
+import { freshSql } from './eligibility';
 
 export type ZoneMetrics = {
   zone: string;
@@ -21,17 +22,26 @@ export type ZoneMetrics = {
   suggestion?: string;
 };
 
-/** Pure: demand/supply ratio -> level and search radius, with an explanation. */
+/**
+ * Pure: demand/supply ratio -> level and search radius, with an explanation.
+ * `pending` (offers that are out) is not demand: each of them already holds a slot that `capacity` no longer
+ * contains. If the rider says no, the order is waiting again and the slot is free again.
+ */
 export function surgeDecision(waiting: number, pending: number, capacity: number, arrivalsPerMin: number) {
   // Demand = orders waiting for a rider + expected arrivals over the next ~2 minutes.
-  const demand = waiting + pending + arrivalsPerMin * 2;
+  const demand = waiting + arrivalsPerMin * 2;
   const ratio = Math.round((demand / Math.max(capacity, 1)) * 100) / 100;
   const level: ZoneMetrics['level'] = ratio >= 2 ? 'HIGH' : ratio >= 1 ? 'ELEVATED' : 'NORMAL';
   const base = config.DISPATCH_RADIUS_M;
-  const radius = level === 'HIGH' ? config.DISPATCH_MAX_RADIUS_M : level === 'ELEVATED' ? Math.round((base + config.DISPATCH_MAX_RADIUS_M) / 2) : base;
-  const explanation = `demand ${demand.toFixed(1)} (waiting ${waiting} + offered ${pending} + ${arrivalsPerMin.toFixed(1)}/min x 2) vs supply ${capacity} free slots -> ratio ${ratio}; ${level === 'NORMAL' ? `standard ${base} m radius` : `search radius widened to ${radius} m`}. Nearest eligible rider is still chosen.`;
+  const on = config.SURGE_ENABLED;
+  const radius = !on || level === 'NORMAL' ? base : level === 'HIGH' ? config.DISPATCH_MAX_RADIUS_M : Math.round((base + config.DISPATCH_MAX_RADIUS_M) / 2);
+  const offered = pending ? `; ${pending} more already offered to riders whose slots are held` : '';
+  const explanation = `demand ${demand.toFixed(1)} (waiting ${waiting} + ${arrivalsPerMin.toFixed(1)}/min x 2) vs supply ${capacity} free slots -> ratio ${ratio}${offered}; ${!on ? `demand-aware search is switched off: standard ${base} m radius` : level === 'NORMAL' ? `standard ${base} m radius` : `search radius widened to ${radius} m`}. Nearest eligible rider is still chosen.`;
   return { ratio, level, radius, explanation };
 }
+
+/** Recomputed every 5 s. If the worker stops, decisions fall back to the standard radius after this long. */
+const VALID_FOR_S = 20;
 
 /** Recompute all zone metrics (worker, every few seconds) and cache them in Redis. */
 export async function computeZones(): Promise<ZoneMetrics[]> {
@@ -43,9 +53,9 @@ export async function computeZones(): Promise<ZoneMetrics[]> {
       from orders o where o.status='READY' and o.rider_id is null and zone is not null group by zone`),
     pool.query(`select ST_Y(l.location::geometry) lat, ST_X(l.location::geometry) lng, r.capacity - r.load free, r.load
       from rider_locations l join riders r on r.id=l.rider_id
-      where r.status='ONLINE' and l.last_seen > clock_timestamp() - make_interval(secs => $1)`, [offline]),
+      where r.status='ONLINE' and ${freshSql('l', '$1')}`, [offline]),
     pool.query(`select zone, count(*) n from orders where created_at > now() - interval '10 minutes' and zone is not null group by zone`),
-    pool.query(`select zone, avg(extract(epoch from assigned_at - ready_at)) s from orders where assigned_at > now() - interval '15 minutes' and zone is not null group by zone`),
+    pool.query(`select zone, avg(extract(epoch from assigned_at - ready_at)) s from orders where assigned_at > now() - interval '15 minutes' and updated_at > now() - interval '15 minutes' and zone is not null group by zone`),
   ]);
   const zones = new Map<string, { waiting: number; pending: number; cap: number; idle: number; arr: number; delay: number | null }>();
   const get = (z: string) => {
@@ -79,8 +89,9 @@ export async function computeZones(): Promise<ZoneMetrics[]> {
     if (donor) hot.suggestion = `Move up to ${Math.min(donor.idle_riders, hot.waiting_orders)} idle riders from neighbouring zone ${donor.zone.slice(-5)} (ratio ${donor.ratio}).`;
   }
   const pipe = redis.multi();
-  pipe.set('surge:zones', JSON.stringify(out), 'EX', 60);
-  for (const z of out) pipe.set(`surge:zone:${z.zone}`, JSON.stringify({ level: z.level, ratio: z.ratio, radius_m: z.radius_m, explanation: z.explanation }), 'EX', 60);
+  for (const old of await cachedZones()) if (!zones.has(old.zone)) pipe.del(`surge:zone:${old.zone}`);
+  pipe.set('surge:zones', JSON.stringify(out), 'EX', VALID_FOR_S);
+  for (const z of out) pipe.set(`surge:zone:${z.zone}`, JSON.stringify({ level: z.level, ratio: z.ratio, radius_m: z.radius_m, explanation: z.explanation }), 'EX', VALID_FOR_S);
   await pipe.exec();
   return out;
 }
