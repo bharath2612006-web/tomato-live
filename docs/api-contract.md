@@ -45,7 +45,8 @@ Returns the following, with an extra `location` per actor for convenience:
   "customers": [{ "id": "80c2…", "token": "<jwt>", "location": { … } }] }
 ```
 
-Actors are scattered within a few km of `near`. Riders start ONLINE with a fresh location,
+Restaurants are within 150 m of `near`; riders and customers within 2 km. An optional `radius_m`
+spreads all three over that radius instead. Riders start ONLINE with a fresh location,
 so they're dispatchable immediately. Each restaurant gets a small menu. Each customer gets
 a saved address and location. All are tagged `eval` (users.tag), which isolates them from demo
 and simulation data.
@@ -191,10 +192,11 @@ Leaving out `recorded_at` means "now", so every such ping counts as a new positi
 | Same rider retries | `200 … "idempotent_replay": true` |
 | After `expires_at` (DB clock), whether or not the expiry job ran | `409 OFFER_EXPIRED` |
 | Order cancelled, otherwise taken, or taken back after the rider went silent | `409 ORDER_NOT_AVAILABLE` |
-| The rider switched offline, or their position is more than 60 s old | `409 RIDER_NOT_AVAILABLE` with `details.reason` `offline` or `stale_location`. The order goes to the next rider. |
+| The rider switched offline after the offer was made | `409 RIDER_NOT_AVAILABLE`. The order goes to the next rider. |
 | Someone else's offer | `404 OFFER_NOT_FOUND` |
 
-A rider client must therefore keep sending its location while it holds an offer, as the brief's 5-second pings do.
+Only riders with a location from the last 60 s get offers. Answering one in time counts as contact, so an accept isn't
+refused because the location became older than that while the rider was deciding.
 
 Also: `POST /api/riders/:id/offers/:offerId/reject` and `POST /api/riders/:id/availability {"online": bool}`.
 
@@ -243,6 +245,10 @@ or when the assigned rider has been silent longer than the offline threshold.
 
 `mode` says who chose the tools: a language model or rules. In both cases the server writes the answer from the
 tool results. `fallback_reason` appears when rules had to step in.
+
+Questions that no order record covers (a refund request, cold or missing food, a changed address, phone numbers,
+allergies, weather, thanks) go to the tool `get_help_info`. Its fixed sentences say what support can and can't do, so
+neither a rule nor a model can promise a refund or a new address.
 
 ## Other endpoints (used by the frontend; all in `/docs`)
 
