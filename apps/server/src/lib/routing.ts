@@ -5,7 +5,7 @@ import { logger } from './logger';
 import { registry } from './metrics';
 
 /**
- * Road distances and geometry from a self-hosted OSRM. Everything that uses it works without it:
+ * Shortest road distances and their geometry from a self-hosted OSRM (graph: infrastructure/osrm). Everything that uses it works without it:
  * when the engine is off, slow, down, or the place is outside its map, callers get the documented
  * estimate (straight line x ROAD_FACTOR) and `basis` says which one was used.
  *

@@ -344,7 +344,10 @@ renewed and ended across instances.
 
 1,196 point pairs in the Bengaluru extract, OSRM road distance ÷ straight line:
 p10 1.28, **p50 1.54**, p90 2.09, mean 1.65. The earlier factor of 1.35 was too low for this city,
-so estimates now use 1.5. A single factor is still wrong for many trips, which is why OSRM is
+so estimates now use 1.5. That was with OSRM's car profile, which looks for the fastest road. Riders now get the
+**shortest** one (`build-graph.sh`, 26 December 2026): on 299 random trips it was never longer, and shorter on 256 of
+them, by 384 m (7.8%) on average. Measured again on 1,200 pairs up to 3 km apart, as between a rider and a
+restaurant: p10 1.24, **p50 1.48**, p90 2.06, mean 1.61, so 1.5 stays. A single factor is still wrong for many trips, which is why OSRM is
 used when it is available.
 
 ## Overload behaviour (CPU-starved containers)
