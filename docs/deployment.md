@@ -1,6 +1,8 @@
 # Deployment
 
-> Nothing has been deployed publicly. This is the plan for when publication is authorized.
+> Live since 26 December 2026 at https://tomato-live-app.duckdns.org: one AWS server (2 vCPU, 4 GB) in Sydney runs the
+> Compose stack with OSRM, behind Caddy for HTTPS. `/api`, `/docs` and `/health` on that address go to the API, everything
+> else to the website.
 
 ## Local (verified)
 
@@ -49,13 +51,13 @@ on the same platform or on Vercel. It only needs `NEXT_PUBLIC_API_URL` at build 
 | `TRUST_PROXY` | the number of proxies in front, usually `1`. Left at `false`, all clients share one address for the per-IP limits; startup warns about it. |
 | `ENABLE_EVAL_ENDPOINTS` | **`true`** for the evaluation deployment |
 | `WEBHOOK_SECRET` | **`whsec_aiopen_r2_test`** for the evaluation deployment |
-| `ADMIN_PASSWORD` | a private value, set before the first migrate/seed |
+| `ADMIN_PASSWORD` | a private value, set before the first migrate/seed. Left empty, the admin has the published demo password |
 | `MOCK_PAYMENTS_ENABLED`, `ENABLE_DEMO_FEATURES` | `true` only on the evaluation/demo deployment |
 | `SSE_MAX_CONNECTIONS`, `SSE_MAX_PER_USER` | open live streams per API process (10,000 in total, 500 per account) |
 | `COOKIE_SECURE` | `true` (HTTPS) |
 | `COOKIE_SAMESITE` | `Lax` when web and API share a site; `None` when they are on different sites. Prefer one parent domain (`app.example.com`, `api.example.com`): some browsers block third-party cookies, and people would then be signed out after 15 minutes |
 | `OSRM_URL` | optional; without it distances are labelled estimates |
-| `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | optional; without them, support uses the deterministic grounded mode |
+| `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_DAILY_LIMIT` | optional; without them, support uses the deterministic grounded mode |
 | `GOOGLE_CLIENT_ID` | optional; turns on "Continue with Google" (see below) |
 | `METRICS_TOKEN` | protects `/metrics`; startup warns when it is empty on a public address |
 
@@ -193,8 +195,8 @@ The page loads Google's script from `accounts.google.com`, and the API fetches G
 
 `ENABLE_EVAL_ENDPOINTS=true` plus the **published** webhook secret means anyone who knows
 the URL can create actors and mark orders paid. Use a dedicated database with evaluation
-data only, keep the admin password private, and turn both off (and rotate the secret)
-after evaluation. See `security.md`.
+data only, and turn both off (and rotate the secret) after evaluation. Share the admin
+password only if the database holds nothing but demo data. See `security.md`.
 
 ## CI
 

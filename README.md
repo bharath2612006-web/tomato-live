@@ -9,11 +9,11 @@ is left out when there isn't enough data for one.
 
 | | |
 | --- | --- |
-| **Live link** | *Not deployed yet* |
-| **API docs** | `/docs` on the API |
+| **Live link** | https://tomato-live-app.duckdns.org (website and API on one address) |
+| **API docs** | https://tomato-live-app.duckdns.org/docs |
 | **On your computer** | [Run it](#run-it), then open http://localhost:3200 |
 
-**Test logins**, all with the password `Tomato@123`:
+**Test logins**, all with the password `Tomato@123`. The start page signs you in to each with one click:
 
 | Role | Account | Page |
 | --- | --- | --- |
@@ -40,12 +40,17 @@ M1 MacBook Air, 24 December 2026.
 | API latency p50 / p95 / p99 | 6.3 / 37 / 90 ms |
 | Food ready to first offer, p99 | 0.1 s |
 
+The same test against the live server on 26 December 2026, sent from a laptop in India to Sydney: 300 of 300 delivered,
+0 orders given to two riders, 0 riders over capacity, 16 of 16 late accepts rejected, 23,591 requests with 0 errors.
+Latency was p50 291 ms and p95 654 ms; a request that does nothing takes 270 ms over that distance.
+
 Simulated riders move at 150 m/s so that every delivery fits into the run. [Raw output](reports/sim-eval-2026-12-24.txt),
 and [runs at real speeds, with failures and over a longer time](docs/performance-results.md).
 
 ## Feature status
 
-Checked on 26 December 2026: all 402 server tests pass. The 15 browser tests last ran in CI on 25 December.
+Checked on 26 December 2026: all 410 server tests pass, and 17 of the 19 browser tests. The other two, for Google sign-in,
+need a test client ID and run in CI.
 
 | Requirement | Status | Checked by |
 | --- | --- | --- |
@@ -62,7 +67,7 @@ Checked on 26 December 2026: all 402 server tests pass. The 15 browser tests las
 | Bonus: surge-aware search | ✅ | `surge.test.ts` |
 | Bonus: rate limiting | ✅ | `security.test.ts`, `limits.test.ts` |
 | Extra: Google sign-in for customers | 🟡 Tested with a stand-in, not with a real Google account | `google.test.ts` |
-| Public deployment | ⬜ Not done yet | |
+| Public deployment | ✅ One AWS server in Sydney with HTTPS | `scripts/smoke-test.mjs` on the live link: 24 checks passed, 1 skipped (it needs the admin password). The same 10 rules, run directly in the live database, found 0 violations |
 
 [CI](https://github.com/bharath2612006-web/tomato-live/actions) runs type checks, all server tests, builds, a simulation
 on two APIs and two workers, the browser tests, and a smoke test of the Docker images.
@@ -253,7 +258,7 @@ tests, documentation and interface.
 | 22 Dec | Claude Opus 5.5 | Simulator and kitchen fixes, screenshots |
 | 23 Dec | Claude Opus 5.6 | Road routes, sessions, overload handling, several instances, new interface, `ARCHITECTURE.md` |
 | 24 Dec | Claude Opus 5.6 | Stricter support checks, stuck orders, late payments, Google sign-in, second audit, load scenarios, CI |
-| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README |
+| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README, deployment, riders that keep moving in a background tab, shortest routes |
 
 Other tools: Watermelon UI (first interface, since replaced) and Astryx (current interface).
 
@@ -274,7 +279,8 @@ generic, had the listed limitations fixed, and decided what was published.
 ## Known limitations
 
 - Refunds are only recorded, because the payment provider is a mock.
-- Support answers are fixed sentences filled in from the order's data, in English. Without a model, a question in unusual words may get the order's status instead of an answer.
+- Support answers are fixed sentences filled in from the order's data, in English. Without a model, it knows orders, menus and common questions about the service, and says so when asked about anything else.
+- A simulated rider moves only while a page of the app is open in that rider's browser. With every tab closed, the rider goes offline, as a phone without signal would.
 - After pickup, an order stays with a rider who goes silent. Operations sees the delay and has to act.
 - Travel times assume 22 km/h on average; there is no live traffic. The nearest rider is chosen by straight-line distance.
 - Several instances were tested on one laptop only, not on separate machines.

@@ -121,8 +121,10 @@ Therefore an evaluation deployment must:
 - use an isolated database containing only evaluation data,
 - never share a database or secret with real users,
 - disable the flag and rotate `WEBHOOK_SECRET` after evaluation,
-- keep the admin password private (change it from the demo default with `ADMIN_PASSWORD`
-  before seeding).
+- share the admin password only while the database holds nothing but demo data. The live demo
+  does so on purpose, so that evaluators can open Operations. Anyone can then start a
+  simulation, change or cancel any order, and read every customer's name and address there.
+  Otherwise set `ADMIN_PASSWORD` before seeding.
 
 `ENABLE_DEMO_FEATURES` (role switcher, mock checkout, simulation lab) has the same caveat.
 
