@@ -12,8 +12,8 @@ export const WebhookEvent = z.object({
   type: z.string().min(1).max(100),
   data: z.object({
     order_id: z.uuid(),
-    amount: z.number().int().positive(),
-    currency: z.string().optional(),
+    amount: z.number().int().positive().max(2_147_483_647), // paise; what the integer columns hold
+    currency: z.string().max(10).optional().describe('If sent, it must be the currency of the order (INR)'),
   }),
 });
 
@@ -60,9 +60,12 @@ export async function handleWebhook(raw: Buffer | undefined, parsed: unknown, si
       );
       if (!claimed.rowCount) throw new AppError(409, 'DUPLICATE_EVENT', 'This event has already been processed (replay rejected).', { event_id: e.id });
 
-      const o = (await tx.query(`select id, status, payment_status, total, customer_id, restaurant_id from orders where id=$1 for update`, [e.data.order_id])).rows[0];
+      const o = (await tx.query(`select id, status, payment_status, total, currency, customer_id, restaurant_id from orders where id=$1 for update`, [e.data.order_id])).rows[0];
       if (!o) throw new AppError(422, 'ORDER_NOT_FOUND', 'Order referenced by the event does not exist.');
 
+      if (e.data.currency != null && e.data.currency.toUpperCase() !== o.currency) {
+        throw new AppError(422, 'CURRENCY_MISMATCH', 'Payment currency does not match the order.', { expected: o.currency, received: e.data.currency });
+      }
       if (e.type === 'payment.failed') {
         if (o.payment_status === 'PENDING') {
           await tx.query(`update orders set payment_status='FAILED', updated_at=now() where id=$1`, [o.id]);

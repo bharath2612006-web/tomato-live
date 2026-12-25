@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Lat, Lng, num } from '../../lib/http';
 
 /**
  * The brief does not define the order body, so common spellings are read as what they clearly mean
@@ -55,6 +56,15 @@ function toPaise(v: unknown) {
   return Math.abs(n * 100 - paise) < 1e-6 ? paise : v;
 }
 
+/** Do the amounts add up only if the whole numbers are paise and the decimal ones rupees? Then the request mixes both. */
+function contradicts(items: any[], [total, ...prices]: unknown[]) {
+  if (![total, ...prices].every((p) => typeof p === 'number')) return false;
+  const paise = (p: number) => (Number.isInteger(p) ? p : p * 100);
+  const sum = (as: (p: number) => number) => items.reduce((s, i, n) => s + as(prices[n] as number) * Number(i.quantity), 0);
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+  return near(sum(paise), paise(total as number)) && !near(sum((p) => p * 100), (total as number) * 100);
+}
+
 function readItem(raw: unknown) {
   if (typeof raw === 'string') return { name: raw, quantity: 1 };
   if (!isObject(raw)) return raw;
@@ -85,24 +95,27 @@ function normalise(raw: unknown, ctx: z.RefinementCtx) {
   // Whole numbers are paise. Paise have no decimals, so one decimal price means the request is in rupees.
   const prices = [total, ...(Array.isArray(items) ? items.map((i) => (isObject(i) ? i.price : undefined)) : [])].map(asNumber);
   if (prices.some((p) => typeof p === 'number' && Number.isFinite(p) && !Number.isInteger(p))) {
+    if (Array.isArray(items) && contradicts(items, prices)) {
+      ctx.addIssue({ code: 'custom', path: ['items'], message: 'some amounts are in paise and others in rupees; send every amount in paise' });
+    }
     total = toPaise(total);
     if (Array.isArray(items)) items = items.map((i) => (isObject(i) ? { ...i, price: toPaise(i.price) } : i));
   }
   return { restaurant_id: b.restaurant_id, items, delivery_location: place, delivery_address: address, notes: b.notes, total };
 }
 
-const Money = z.coerce.number().int().positive().max(10_000_000).optional();
+const Money = num(z.number().int().positive().max(10_000_000)).optional();
 const Item = z.object({
   menu_item_id: z.uuid().optional(),
   name: z.string().trim().min(1).max(120).optional().describe('An item on the menu, or any name together with a price'),
-  price: Money.describe('Paise, or rupees if any price in the request has decimals. Evaluation mode only; menu prices are used otherwise.'),
-  quantity: z.coerce.number().int().min(1).max(50),
+  price: Money.describe('Paise, at most 10000000, or rupees if any price in the request has decimals. Evaluation mode only; menu prices are used otherwise.'),
+  quantity: num(z.number().int().min(1).max(50)),
 }).refine((i) => i.menu_item_id || i.name, { message: 'each item needs menu_item_id or name' });
 
 export const CreateOrderBody = z.preprocess(normalise, z.object({
   restaurant_id: z.uuid(),
-  items: z.array(Item).min(1).max(30).optional(),
-  delivery_location: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }).optional(),
+  items: z.array(Item).min(1).max(30).optional().describe('May be left out in evaluation mode only: the first menu item is used'),
+  delivery_location: z.object({ lat: Lat, lng: Lng }).optional(),
   delivery_address: z.string().max(300).optional(),
   notes: z.string().max(500).optional(),
   total: Money.describe('Evaluation mode only: the exact amount of a quick order'),

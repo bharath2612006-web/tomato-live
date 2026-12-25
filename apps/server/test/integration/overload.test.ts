@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { locationPool, pool, withTx } from '../../src/db/pool';
 import { createRedis } from '../../src/lib/redis';
 import { emit, OUTBOX_WAKE } from '../../src/lib/outbox';
 import { drainOutbox, listenOutbox } from '../../src/worker/relay';
-import { actors, api, uniqueCenter } from './../helpers';
+import { actors, api, getApp, uniqueCenter } from './../helpers';
 import { config } from '../../src/config';
 
 const held: Array<{ release: () => void }> = [];
@@ -87,6 +88,21 @@ describe('saturation', () => {
     await new Promise((r) => setTimeout(r, 200));
     held.splice(0).forEach((x) => x.release());
     expect((await write).status).toBe(404); // it waited, ran, and found no such offer
+    await Promise.all(waiting);
+  });
+
+  it('a short burst is not overload: reads wait for it to pass instead of failing', async () => {
+    const a = await actors({ riders: 100, near: uniqueCenter() });
+    const app = await getApp();
+    if (!app.server.listening) await app.listen({ port: 0, host: '127.0.0.1' });
+    const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const poll = (i: number) => fetch(`${base}/api/riders/${a.riders[i]!.id}/offers`, { headers: { authorization: `Bearer ${a.riders[i]!.token}` } }).then((r) => r.status);
+    expect(await poll(0)).toBe(200); // the test above ended an overload; a read that finds no queue ends it here too
+    await holdAll(pool);
+    const waiting = Array.from({ length: config.SHED_READS_AT_WAITING }, () => pool.query('select 1'));
+    const polls = a.riders.map((_, i) => poll(i)); // every rider in one instant
+    setTimeout(() => held.splice(0).forEach((x) => x.release()), 100);
+    expect(new Set(await Promise.all(polls))).toEqual(new Set([200]));
     await Promise.all(waiting);
   });
 });

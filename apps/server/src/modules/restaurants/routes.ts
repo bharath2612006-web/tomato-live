@@ -1,14 +1,17 @@
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { pool, one } from '../../db/pool';
-import { notFound } from '../../lib/errors';
-import { doc, idParams, parse } from '../../lib/http';
+import { badRequest, notFound } from '../../lib/errors';
+import { doc, flag, idParams, Lat, Lng, parse } from '../../lib/http';
+
+const BrowseQuery = z.object({ lat: Lat.optional(), lng: Lng.optional(), include_test: flag.optional() });
 
 export async function restaurantRoutes(app: FastifyInstance) {
   app.get('/api/restaurants', {
-    schema: doc({ tags: ['Restaurants'], summary: 'Browse restaurants (optionally sorted by distance)', auth: false, querystring: z.object({ lat: z.coerce.number().optional(), lng: z.coerce.number().optional() }) }),
+    schema: doc({ tags: ['Restaurants'], summary: 'Browse restaurants (optionally sorted by distance)', auth: false, querystring: BrowseQuery }),
   }, async (req) => {
-    const q = parse(z.object({ lat: z.coerce.number().optional(), lng: z.coerce.number().optional(), include_test: z.coerce.boolean().optional() }), req.query);
+    const q = parse(BrowseQuery, req.query);
+    if ((q.lat == null) !== (q.lng == null)) throw badRequest('VALIDATION_ERROR', 'Send lat and lng together.');
     const hasPt = q.lat != null && q.lng != null;
     const r = await pool.query(
       `select r.id, r.name, r.cuisine, r.address, r.image_url, r.rating, r.prep_minutes, r.is_open,

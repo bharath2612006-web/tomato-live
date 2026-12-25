@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { pool, one, withTx } from '../../db/pool';
 import { AppError, conflict } from '../../lib/errors';
 import { doc, parse } from '../../lib/http';
-import { rateLimit } from '../../lib/ratelimit';
+import { limited } from '../../lib/ratelimit';
 import { authenticate, actorOf, hashPassword, signToken, verifyPassword, type Actor } from './auth';
 import { endAllSessions, endSession, readRefreshCookie, rotate, setRefreshCookie, startSession } from './sessions';
 import { signInWithGoogle } from './google';
@@ -41,11 +41,11 @@ async function tokens(reply: FastifyReply, user: Actor & { name: string; email: 
 
 export async function authRoutes(app: FastifyInstance) {
   app.post('/api/auth/login', {
-    schema: doc({ tags: ['Auth'], summary: 'Log in with email and password', body: Login, auth: false, errors: { 401: '`INVALID_CREDENTIALS`', 429: '`RATE_LIMITED`: wait `Retry-After` seconds' },
+    preHandler: limited('auth'),
+    schema: doc({ tags: ['Auth'], summary: 'Log in with email and password', body: Login, auth: false, errors: { 401: '`INVALID_CREDENTIALS`' },
       description: 'Returns a 15-minute access token and sets an HttpOnly refresh cookie. Renew with POST /api/auth/refresh.',
       response: { 200: { description: 'JWT access token', example: { access_token: 'eyJ...', token_type: 'Bearer', expires_in: 900, user: { id: '...', role: 'CUSTOMER', name: 'Asha' } } } } }),
   }, async (req, reply) => {
-    await rateLimit(req, 'auth');
     const body = parse(Login, req.body);
     const user = await one(`select id, role, name, email, password_hash from users where email = $1`, [body.email]);
     // Verify even when the user is missing to keep timing uniform.
@@ -55,9 +55,9 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/auth/register', {
+    preHandler: limited('auth'),
     schema: doc({ tags: ['Auth'], summary: 'Register a customer account', body: Register, auth: false, errors: { 409: '`EMAIL_TAKEN`' } }),
   }, async (req, reply) => {
-    await rateLimit(req, 'auth');
     const body = parse(Register, req.body);
     const pw = await hashPassword(body.password);
     const user = await withTx(async (tx) => {
@@ -79,14 +79,14 @@ export async function authRoutes(app: FastifyInstance) {
   }, async () => ({ google_client_id: config.GOOGLE_CLIENT_ID || null }));
 
   app.post('/api/auth/google', {
+    preHandler: limited('auth'),
     schema: doc({ tags: ['Auth'], summary: 'Sign in with Google, or create a customer account', body: Google, auth: false,
       description: 'Verifies the ID token against Google\'s keys. The first sign-in creates a customer account (201); later ones return 200. If the email already has a password account, the first call answers `PASSWORD_REQUIRED_TO_LINK`: repeat it with `password` to connect the two.',
       errors: {
         401: '`INVALID_GOOGLE_TOKEN`, or `INVALID_CREDENTIALS` for a wrong password', 403: '`EMAIL_NOT_VERIFIED`', 404: '`GOOGLE_SIGN_IN_DISABLED`',
-        409: '`PASSWORD_REQUIRED_TO_LINK` or `GOOGLE_ACCOUNT_MISMATCH`', 429: '`RATE_LIMITED`: wait `Retry-After` seconds', 503: '`GOOGLE_UNAVAILABLE`',
+        409: '`PASSWORD_REQUIRED_TO_LINK` or `GOOGLE_ACCOUNT_MISMATCH`', 503: '`GOOGLE_UNAVAILABLE`',
       } }),
   }, async (req, reply) => {
-    await rateLimit(req, 'auth');
     const body = parse(Google, req.body);
     const { user, created } = await signInWithGoogle(body.credential, body.password);
     if (created) reply.code(201);
@@ -94,10 +94,10 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/auth/refresh', {
+    preHandler: limited('refresh'),
     schema: doc({ tags: ['Auth'], summary: 'Get a new access token', body: Refresh, auth: false, errors: { 401: '`INVALID_REFRESH_TOKEN`' },
       description: 'Uses the HttpOnly cookie of `role`, or `refresh_token` from the body (then the new one is returned in the body too). Every refresh token works once: replaying a used one ends the whole session (401 `INVALID_REFRESH_TOKEN`).' }),
   }, async (req, reply) => {
-    await rateLimit(req, 'refresh');
     const body = parse(Refresh, req.body);
     const presented = body.refresh_token ?? readRefreshCookie(req, body.role!);
     if (!presented) throw new AppError(401, 'INVALID_REFRESH_TOKEN', 'No session to renew. Sign in again.');
@@ -111,9 +111,9 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/auth/logout', {
+    preHandler: limited('logout'),
     schema: doc({ tags: ['Auth'], summary: 'End this session', body: Refresh, auth: false, description: 'Revokes the refresh token and its session. Access tokens already issued stay valid until they expire (15 minutes at most).' }),
   }, async (req, reply) => {
-    await rateLimit(req, 'logout');
     const body = parse(Refresh, req.body);
     const presented = body.refresh_token ?? readRefreshCookie(req, body.role!);
     if (presented) await endSession(presented);

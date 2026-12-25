@@ -10,11 +10,12 @@ import { bullConnection, QUEUE } from '../../lib/queues';
 import { config } from '../../config';
 import { actorOf, authenticate, requireRole } from '../auth/auth';
 import { listen } from '../tracking/hub';
+import { limited } from '../../lib/ratelimit';
 import { openSse } from '../tracking/sse';
 import { CH } from '../tracking/live';
 import { DEFAULTS, PRESETS } from '../../../../../scripts/simulator/core';
 
-const admin = [authenticate, requireRole('ADMIN')];
+const admin = [authenticate, requireRole('ADMIN'), limited('operations')];
 const RunBody = z.object({
   preset: z.string().default('quick'),
   overrides: z.object({
@@ -44,7 +45,7 @@ export async function simRoutes(app: FastifyInstance) {
   app.get('/api/sim/presets', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Simulation presets and defaults' }) }, async () =>
     ({ defaults: { ...DEFAULTS }, presets: Object.entries(PRESETS).map(([id, p]) => ({ id, ...p })) }));
 
-  app.post('/api/sim/runs', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Start a simulation run (executed by the sim runner via the public API)', body: RunBody }) }, async (req, reply) => {
+  app.post('/api/sim/runs', { preHandler: [...admin, limited('sim')], schema: doc({ tags: ['Simulation'], summary: 'Start a simulation run (executed by the sim runner via the public API)', body: RunBody }) }, async (req, reply) => {
     const body = parse(RunBody, req.body);
     if (!PRESETS[body.preset]) throw new AppError(400, 'UNKNOWN_PRESET', `Unknown preset ${body.preset}.`);
     const active = await redis.get('sim:active');
@@ -82,7 +83,7 @@ export async function simRoutes(app: FastifyInstance) {
     return JSON.parse(raw);
   });
 
-  app.post('/api/sim/runs/:id/control', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Pause / resume / stop a run', body: z.object({ action: z.enum(['pause', 'resume', 'stop']) }) }) }, async (req) => {
+  app.post('/api/sim/runs/:id/control', { preHandler: [...admin, limited('sim')], schema: doc({ tags: ['Simulation'], summary: 'Pause / resume / stop a run', body: z.object({ action: z.enum(['pause', 'resume', 'stop']) }) }) }, async (req) => {
     const { id } = parse(RunParams, req.params);
     const { action } = parse(z.object({ action: z.enum(['pause', 'resume', 'stop']) }), req.body);
     if (!(await redis.exists(`sim:run:${id}`))) throw notFound('Simulation run');
@@ -98,7 +99,7 @@ export async function simRoutes(app: FastifyInstance) {
     if (raw) { const r = JSON.parse(raw); delete r.report; sse.send('run', r); }
   });
 
-  app.post('/api/sim/reset', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Delete simulation-tagged data only (users tagged sim:*)' }) }, async () => {
+  app.post('/api/sim/reset', { preHandler: [...admin, limited('sim')], schema: doc({ tags: ['Simulation'], summary: 'Delete simulation-tagged data only (users tagged sim:*)' }) }, async () => {
     if (await redis.get('sim:active')) throw new AppError(409, 'SIMULATION_RUNNING', 'Stop the running simulation before resetting.');
     const client = await pool.connect();
     try {

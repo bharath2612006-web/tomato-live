@@ -52,7 +52,12 @@ describe('evaluation contract', () => {
       expect(quick.body.error.code).toBe('CLIENT_PRICING_DISABLED');
       const adhoc = await api('POST', '/api/orders', { token: c!.token, body: { restaurant_id: r!.id, items: [{ name: 'x', price: 1, quantity: 1 }] }, headers: k() });
       expect(adhoc.body.error.code).toBe('CLIENT_PRICING_DISABLED');
-      expect((await api('POST', '/api/orders', { token: c!.token, body: { restaurant_id: r!.id }, headers: k() })).status).toBe(201);
+      // An order with nothing in it is only filled in for the evaluator; a real customer must choose something.
+      const empty = await api('POST', '/api/orders', { token: c!.token, body: { restaurant_id: r!.id }, headers: k() });
+      expect([empty.status, empty.body.error?.code]).toEqual([400, 'ITEMS_REQUIRED']);
+      const menu = (await api('GET', `/api/restaurants/${r!.id}`)).body.menu;
+      const fromMenu = await api('POST', '/api/orders', { token: c!.token, body: { restaurant_id: r!.id, items: [{ menu_item_id: menu[0].id, quantity: 1 }] }, headers: k() });
+      expect([fromMenu.status, fromMenu.body.subtotal]).toEqual([201, menu[0].price]);
     } finally {
       (config as { ENABLE_EVAL_ENDPOINTS: boolean }).ENABLE_EVAL_ENDPOINTS = saved;
     }

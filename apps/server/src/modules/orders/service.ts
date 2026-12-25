@@ -14,6 +14,8 @@ export { CreateOrderBody } from './body';
 
 const DELIVERY_FEE = 3000;          // ₹30.00 in paise
 const MAX_DELIVERY_DISTANCE_M = 20_000;
+/** ₹10 lakh in paise. 30 lines of 50 at the highest price would not fit the integer columns, and no payment could match. */
+const MAX_ORDER_TOTAL = 100_000_000;
 
 /** Stable JSON (sorted keys) so equivalent payloads hash identically. */
 function stable(v: unknown): string {
@@ -90,6 +92,9 @@ async function priceItems(tx: Tx, restaurantId: string, body: CreateOrderInput):
   if ((totalOnly || items.some((i) => !i.menu_item_id && i.price != null)) && !config.ENABLE_EVAL_ENDPOINTS) {
     throw new AppError(422, 'CLIENT_PRICING_DISABLED', 'Prices come from the restaurant menu; order by menu_item_id.');
   }
+  if (!items.length && !config.ENABLE_EVAL_ENDPOINTS) {
+    throw badRequest('ITEMS_REQUIRED', 'Provide the items to order, for example [{"menu_item_id": "…", "quantity": 1}].');
+  }
   if (totalOnly) {
     // One open-amount line; the total is exactly what was requested.
     const name = items.map((i, n) => `${i.quantity} x ${i.name ?? found[n]?.name ?? i.menu_item_id}`).join(', ') || 'Quick order';
@@ -98,7 +103,7 @@ async function priceItems(tx: Tx, restaurantId: string, body: CreateOrderInput):
   if (unpriced.length && !config.ENABLE_EVAL_ENDPOINTS) {
     throw new AppError(422, 'MENU_ITEM_NOT_FOUND', `Not on this restaurant's menu: ${unpriced.map((i) => i.name).join(', ')}.`);
   }
-  // The brief leaves items undefined, so no items, or (in eval mode) an unlisted one without a price, uses the first menu item's price.
+  // Eval mode only: the brief leaves items undefined, so no items, or an unlisted one without a price, uses the first menu item's price.
   const first = !items.length || unpriced.length
     ? await one(`select id, name, price from menu_items where restaurant_id=$1 and available order by sort_order, name limit 1`, [restaurantId], tx)
     : undefined;
@@ -132,6 +137,7 @@ async function insertOrder(tx: Tx, customerId: string, body: CreateOrderInput) {
   const { lines, deliveryFee } = await priceItems(tx, rest.id, body);
   const subtotal = lines.reduce((s, l) => s + l.unit_price * l.quantity, 0);
   const total = subtotal + deliveryFee;
+  if (total > MAX_ORDER_TOTAL) throw new AppError(422, 'ORDER_TOTAL_TOO_LARGE', `An order may cost at most ${MAX_ORDER_TOTAL} paise.`, { total, maximum: MAX_ORDER_TOTAL });
 
   const o = await one(
     `insert into orders(customer_id, restaurant_id, subtotal, delivery_fee, total, pickup_location, dropoff_location, dropoff_address, notes, zone)

@@ -8,6 +8,9 @@ import { config } from '../config';
 import { logger } from '../lib/logger';
 import { AppError, overloaded } from '../lib/errors';
 import { httpDuration, shedTotal } from '../lib/metrics';
+import { shedRead } from '../lib/shed';
+import { errorDoc } from '../lib/http';
+import { LIMITS, type Bucket } from '../lib/ratelimit';
 import { isOverload, pool } from '../db/pool';
 import { authRoutes } from '../modules/auth/routes';
 import { orderRoutes } from '../modules/orders/routes';
@@ -64,13 +67,23 @@ export async function buildApp() {
     allowedHeaders: ['authorization', 'content-type', 'idempotency-key', 'last-event-id', 'x-request-id'],
   });
 
+  // A route's limit is documented where it is enforced: the last limited() in its preHandler.
+  app.addHook('onRoute', (route) => {
+    const bucket = [route.preHandler].flat().map((h) => (h as { bucket?: Bucket } | undefined)?.bucket).filter((b) => b !== undefined).at(-1);
+    const response = route.schema?.response as Record<string, { description?: string }> | undefined;
+    if (!bucket || !response) return;
+    const l = LIMITS[bucket];
+    const also = response[429]?.description;
+    response[429] = errorDoc(`\`RATE_LIMITED\`: more than ${l.limit} per minute from one ${l.by === 'ip' ? 'address' : 'account'}; wait \`Retry-After\` seconds${also ? `. ${also}` : ''}`);
+  });
+
   await app.register(swagger, {
     openapi: {
       openapi: '3.1.0',
       info: {
         title: 'Tomato Live API',
         version: '1.0.0',
-        description: 'Order dispatch and live tracking backend. Money is in integer paise (INR minor units). Errors always look like `{"error": {"code", "message", "request_id", "details"}}`.',
+        description: 'Order dispatch and live tracking backend. Money is in integer paise (INR minor units). Errors always look like `{"error": {"code", "message", "request_id", "details"}}`. Every request may get 503 `OVERLOADED` with `Retry-After` while the server is overloaded or its database is away.',
       },
       servers: [{ url: config.PUBLIC_API_URL }],
       components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } },
@@ -81,9 +94,7 @@ export async function buildApp() {
 
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-request-id', req.id);
-    // Backstop under overload: turn away reads (clients poll them again anyway) while accepts,
-    // payments and status changes keep queueing for a connection.
-    if (req.method === 'GET' && pool.waitingCount >= config.SHED_READS_AT_WAITING && req.url.startsWith('/api/')) {
+    if (req.method === 'GET' && req.url.startsWith('/api/') && await shedRead()) {
       shedTotal.inc({ reason: 'read_backlog' });
       throw overloaded();
     }
@@ -112,6 +123,8 @@ export async function buildApp() {
       status = (err as FastifyError).statusCode!;
       code = status === 413 ? 'PAYLOAD_TOO_LARGE' : status === 415 ? 'UNSUPPORTED_MEDIA_TYPE' : 'BAD_REQUEST';
       message = err.message;
+    } else if ((err as any).code === '22021') {
+      status = 400; code = 'VALIDATION_ERROR'; message = 'The request contains a character that cannot be stored.';
     } else if ((err as any).code === '23505') {
       status = 409; code = 'CONFLICT'; message = 'The request conflicts with existing data.';
     } else if ((err as any).code === '23514') {
