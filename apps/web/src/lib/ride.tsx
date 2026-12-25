@@ -29,6 +29,8 @@ export const FAST_FORWARD = 4;
  */
 const IDLE_MS = 5 * 60_000;
 const ARRIVED_M = 50;
+/** The API's limit, in m/s. */
+const MAX_SPEED = 100;
 
 /** What was chosen on the rider page, for this browser's other tabs. Present only while online. */
 const KEY = "tomato.ride.v1";
@@ -181,10 +183,13 @@ function useRideState() {
       idleSince = riding || (onPage && !document.hidden) ? null : idleSince ?? t;
       if (idleSince !== null && t - idleSince > IDLE_MS) return;
       const moved = sent ? haversine(sent.p, cur) : 0;
+      const speed = sent ? moved / ((t - sent.t) / 1000) : 0;
+      // A jump is not a ride: GPS took over, or the computer slept. Its position counts; as a speed the API would refuse it.
+      const ridden = sent && moved > 2 && speed <= MAX_SPEED ? { heading: Math.round(bearing(sent.p, cur)), speed } : {};
       try {
         await api(`/api/riders/${id}/location`, {
           token,
-          body: { lat: cur.lat, lng: cur.lng, recorded_at: new Date().toISOString(), ...(sent && moved > 2 ? { heading: Math.round(bearing(sent.p, cur)), speed: moved / ((t - sent.t) / 1000) } : {}) },
+          body: { lat: cur.lat, lng: cur.lng, recorded_at: new Date().toISOString(), ...ridden },
         });
         sent = { p: cur, t };
         setLastPing({ at: Date.now(), ok: true });

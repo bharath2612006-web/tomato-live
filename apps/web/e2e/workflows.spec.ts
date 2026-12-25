@@ -180,6 +180,18 @@ test("the rider keeps moving when the rider app is in a background tab or left f
   await expect(page.getByText("The rider's position may be out of date")).toBeHidden();
 });
 
+test("a rider who switches to the device's own location, far from the simulated one, is still heard", async ({ browser }) => {
+  const c = await city({ riders: 1 });
+  const rider = c.riders[0]!, here = { lat: c.near.lat + 0.2, lng: c.near.lng }; // 22 km away
+  await send(`/api/riders/${rider.id}/location`, rider.token, c.near);
+  const page = await signedIn(browser, "RIDER", rider, "/rider");
+  await expect(page.getByText(/Location sent/)).toBeVisible();
+  await page.context().grantPermissions(["geolocation"]);
+  await page.context().setGeolocation({ latitude: here.lat, longitude: here.lng });
+  await page.getByText("This device").click();
+  await expect.poll(async () => (await send(`/api/riders/${rider.id}`, rider.token)).location.lat, { timeout: 12_000 }).toBeCloseTo(here.lat, 4);
+});
+
 test("the support chat stays inside its box and answers who it is", async ({ browser }) => {
   const c = await city({});
   const id = await paidOrder(c);

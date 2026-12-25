@@ -49,7 +49,7 @@ and [runs at real speeds, with failures and over a longer time](docs/performance
 
 ## Feature status
 
-Checked on 26 December 2026: all 410 server tests pass, and 17 of the 19 browser tests. The other two, for Google sign-in,
+Checked on 26 December 2026: all 410 server tests pass, and 18 of the 20 browser tests. The other two, for Google sign-in,
 need a test client ID and run in CI.
 
 | Requirement | Status | Checked by |
@@ -275,6 +275,7 @@ generic, had the listed limitations fixed, and decided what was published.
 - Orders that never found a rider were retried forever.
 - PostgreSQL `NOTIFY` made commits wait for each other under load, so a Redis message replaced it.
 - Support answered "my food is cold" with the payment status.
+- After a sudden change of position, such as switching to GPS, the rider app sent an impossible speed and the API refused its reports.
 
 ## Known limitations
 
