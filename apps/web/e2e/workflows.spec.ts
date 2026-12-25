@@ -142,3 +142,106 @@ test("operations sees events that could not be published and sends them again", 
   expect((await asked).ok()).toBe(true);
   await expect(page.getByRole("button", { name: "Publish them again" })).toBeHidden();
 });
+
+test("the rider keeps moving when the rider app is in a background tab or left for the customer's page", async ({ browser }) => {
+  const c = await city({ riders: 1 });
+  const rider = c.riders[0]!, customer = c.customers[0]!;
+  const id = await readyOrder(c);
+  await send(`/api/riders/${rider.id}/location`, rider.token, c.near);
+  let offer: { offer_id: string } | undefined;
+  await expect.poll(async () => (offer = (await send(`/api/riders/${rider.id}/offers`, rider.token)).offers[0])).toBeTruthy();
+  await send(`/api/riders/${rider.id}/offers/${offer!.offer_id}/accept`, rider.token, {});
+  await send(`/api/orders/${id}/status`, rider.token, { status: "PICKED_UP" }); // 1.1 km to go: about 3 minutes
+
+  /** Where the server has the rider, as the customer's page gets it. */
+  const at = async () => (await send(`/api/riders/${rider.id}`, rider.token)).location as { lat: number; last_seen: string };
+  const movesOn = async () => {
+    const before = await at();
+    await expect.poll(async () => (await at()).lat - before.lat, { timeout: 20_000 }).toBeGreaterThan(0.0002); // north, over 20 m
+  };
+  const app = await signedIn(browser, "RIDER", rider, "/rider");
+  await expect(app.getByText(/Location sent/)).toBeVisible();
+  await movesOn();
+
+  // The same browser, as when one person tries both sides: the customer's page in front, the rider's tab behind it.
+  const { user } = await send("/api/auth/me", customer.token);
+  const page = await app.context().newPage();
+  await page.addInitScript((s) => localStorage.setItem("tomato.sessions.v1", JSON.stringify(s)), {
+    RIDER: { token: rider.token, user: { id: rider.id, role: "RIDER", name: "Rider" }, expires_at: Date.now() + 3600_000 },
+    CUSTOMER: { token: customer.token, user: { id: user.id, role: "CUSTOMER", name: user.name }, expires_at: Date.now() + 3600_000 },
+  });
+  await page.goto(`/customer/orders/${id}`);
+  await expect(page.getByText("minutes to go")).toBeAttached();
+  await page.bringToFront();
+  await movesOn();
+
+  await app.close(); // the rider's tab is gone; the page that is still open carries on
+  await movesOn();
+  await expect(page.getByText("The rider's position may be out of date")).toBeHidden();
+});
+
+test("the support chat stays inside its box and answers who it is", async ({ browser }) => {
+  const c = await city({});
+  const id = await paidOrder(c);
+  const page = await signedIn(browser, "CUSTOMER", c.customers[0]!, `/customer/orders/${id}`);
+  await page.getByRole("button", { name: "Help with this order" }).click();
+  await page.getByText("Where is my order?").click();
+  const box = page.getByRole("textbox", { name: "Message input" });
+  for (const [q, a] of [["who are you?", /support assistant/], ["tell me a joke", /only help with/], ["can I talk to a human", /can't connect you/]] as const) {
+    await box.fill(q);
+    await box.press("Enter");
+    await expect(page.getByText(a).last()).toBeVisible();
+  }
+  const field = (await box.boundingBox())!, cancel = (await page.getByRole("button", { name: "Cancel order" }).boundingBox())!;
+  expect(field.y + field.height).toBeLessThanOrEqual(cancel.y);
+  await page.getByRole("button", { name: "Cancel order" }).click(); // nothing lies over it
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+});
+
+test("a demo admin with a password of its own is asked for it", async ({ page }) => {
+  // What a public server does: the published password is refused for the admin.
+  await page.route("**/api/auth/login", async (r) => {
+    const { password } = r.request().postDataJSON();
+    if (password !== "Tomato@123") return r.continue();
+    await r.fulfill({ status: 401, json: { error: { code: "INVALID_CREDENTIALS", message: "Email or password is incorrect.", request_id: "x", details: {} } }, headers: { "access-control-allow-origin": new URL(page.url()).origin, "access-control-allow-credentials": "true" } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: /Operations/ }).first().click();
+  await expect(page).toHaveURL(/\/ops/);
+  await expect(page.getByText(/This site has its own password for this account/)).toBeVisible();
+  await expect(page.getByLabel(/Password/).first()).toHaveValue("");
+});
+
+test("a rider who has arrived and whom nobody looks after stops reporting, and starts again on the rider page", async ({ browser }) => {
+  const c = await city({ riders: 1 });
+  const rider = c.riders[0]!;
+  const id = await readyOrder(c);
+  await send(`/api/riders/${rider.id}/location`, rider.token, c.near);
+  let offer: { offer_id: string } | undefined;
+  await expect.poll(async () => (offer = (await send(`/api/riders/${rider.id}/offers`, rider.token)).offers[0])).toBeTruthy();
+  await send(`/api/riders/${rider.id}/offers/${offer!.offer_id}/accept`, rider.token, {});
+  await send(`/api/orders/${id}/status`, rider.token, { status: "PICKED_UP" });
+
+  const seen = async () => (await send(`/api/riders/${rider.id}`, rider.token)).location.last_seen as string;
+  const reports = async () => {
+    const before = await seen();
+    return expect.poll(seen, { timeout: 12_000 }).not.toBe(before);
+  };
+  const page = await signedIn(browser, "RIDER", rider, "/rider");
+  await expect(page.getByText(/Location sent/)).toBeVisible();
+  await page.clock.install(); // only this page's clock is moved on; the server's is not
+  await page.goto("/rider");
+  await expect(page.getByText(/Location sent/)).toBeVisible();
+  await page.getByRole("link", { name: "Tomato Live" }).or(page.getByRole("banner").getByRole("link")).first().click();
+  await expect(page).toHaveURL(/\/$/);
+  await reports(); // off the rider page, and still riding
+  await page.clock.fastForward(6 * 60_000); // rides all the way
+  await reports(); // just arrived
+  await page.clock.fastForward(6 * 60_000);
+  await page.waitForTimeout(6_000);
+  const last = await seen();
+  await page.waitForTimeout(8_000);
+  expect(await seen()).toBe(last);
+  await page.goBack();
+  await reports();
+});

@@ -77,7 +77,7 @@ function Layer({ me, stops, path, offer, online = true }: Props) {
 
   useEffect(() => {
     if (!me) return;
-    interp.set("me", me.lng, me.lat, 950);
+    interp.set("me", me.lng, me.lat, 1050);
     if (!centered.current) {
       centered.current = true;
       map.jumpTo({ center: lngLat(me), zoom: 14 });

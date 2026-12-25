@@ -80,10 +80,13 @@ function MapInner({ mode, center = BENGALURU, zoom = 12, className = "", tilted 
   );
 }
 
-/** Ease marker positions between real location pings (pure presentation). */
+/**
+ * Moves markers steadily from one real position to the next (pure presentation). `dur` is a little longer
+ * than the 5 s between two pings, so a rider who keeps moving never seems to stop in between.
+ */
 export class Interpolator {
   private items = new Map<string, { from: [number, number]; to: [number, number]; t0: number; dur: number }>();
-  set(id: string, lng: number, lat: number, dur = 4800) {
+  set(id: string, lng: number, lat: number, dur = 5200) {
     const cur = this.get(id);
     this.items.set(id, { from: cur ?? [lng, lat], to: [lng, lat], t0: performance.now(), dur: cur ? dur : 0 });
   }
@@ -97,8 +100,7 @@ export class Interpolator {
     const it = this.items.get(id);
     if (!it) return undefined;
     const k = it.dur <= 0 ? 1 : Math.min(1, (now - it.t0) / it.dur);
-    const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-    return [it.from[0] + (it.to[0] - it.from[0]) * e, it.from[1] + (it.to[1] - it.from[1]) * e];
+    return [it.from[0] + (it.to[0] - it.from[0]) * k, it.from[1] + (it.to[1] - it.from[1]) * k];
   }
   moving(now = performance.now()) {
     for (const it of this.items.values()) if (now - it.t0 < it.dur) return true;

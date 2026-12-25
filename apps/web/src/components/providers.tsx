@@ -9,6 +9,7 @@ import NextLink from "next/link";
 import { useState, type ReactNode } from "react";
 import { defaultThemeSlug, themes } from "@/astryx-themes";
 import { ModeProvider, type Mode } from "@/lib/mode";
+import { RideProvider } from "@/lib/ride";
 import { SessionProvider } from "@/lib/session";
 
 export function Providers({ mode, children }: { mode: Mode; children: ReactNode }) {
@@ -24,7 +25,7 @@ export function Providers({ mode, children }: { mode: Mode; children: ReactNode 
               <QueryClientProvider client={client}>
                 {/* Messages come in at the top: the bottom of a phone screen belongs to the action buttons. */}
                 <LayerProvider toast={{ position: "topEnd", inset: { top: 56 } }}>
-                  <SessionProvider>{children}</SessionProvider>
+                  <SessionProvider><RideProvider>{children}</RideProvider></SessionProvider>
                 </LayerProvider>
               </QueryClientProvider>
             </MotionConfig>

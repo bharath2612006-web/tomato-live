@@ -9,30 +9,27 @@ import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Leaf } from "@/components/common/leaf";
 import { AnimatedNumber } from "@/components/common/metric";
 import { LiveStatus, StatusBadge } from "@/components/common/status";
 import { Ticket, TicketPart } from "@/components/common/ticket";
-import { BENGALURU, type P } from "@/components/map/map-canvas";
+import type { P } from "@/components/map/map-canvas";
 import { RiderMap } from "@/components/map/rider-map";
 import type { Route } from "@/components/map/route";
 import { RoleShell } from "@/components/shell/role-shell";
-import { api, type ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { ago, distance, money, shortId } from "@/lib/format";
-import { advance, bearing, haversine, remaining } from "@/lib/geo";
+import { haversine, remaining } from "@/lib/geo";
 import { useNotify } from "@/lib/notify";
+import { FAST_FORWARD, useRide, type Stop } from "@/lib/ride";
 import { useRoleSession } from "@/lib/session";
 import { useEventStream } from "@/lib/sse";
 
 type Offer = { offer_id: string; order_id: string; expires_at: string; seconds_left: number; pickup_distance_m: number; trip_distance_m: number; batch: boolean; order_total: number; restaurant: { name: string; address: string }; pickup: P; dropoff: P; deadline: number };
-type Stop = P & { kind: "PICKUP" | "DROPOFF"; order_id: string };
 
-const PING_MS = 5000;
 const OFFER_SECONDS = 30;
-const FAST_FORWARD = 4;
 
 export default function RiderApp() {
   const { session } = useRoleSession("RIDER");
@@ -40,33 +37,10 @@ export default function RiderApp() {
   const id = session!.user.id;
   const notify = useNotify();
   const wide = useMediaQuery("(min-width: 1024px)");
-  const [online, setOnline] = useState(false);
-  const [source, setSource] = useState<"sim" | "gps">("sim");
-  const [speedKmh, setSpeedKmh] = useState(25);
-  const [fast, setFast] = useState(false);
-  const [pos, setPos] = useState<P | null>(null);
-  const [lastPing, setLastPing] = useState<{ at: number; ok: boolean; code?: string } | null>(null);
+  const { online, setOnline, restored, settings: { source, speedKmh, fast }, setSettings, pos, lastPing, profile, p, orders, stops, path } = useRide();
   const [offers, setOffers] = useState<Offer[]>([]);
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState<string | null>(null);
-  const posRef = useRef<P | null>(null);
-  posRef.current = pos;
-
-  const profile = useQuery({ queryKey: ["rider", id], queryFn: () => api(`/api/riders/${id}`, { token }), refetchInterval: 3000 });
-  const p = profile.data;
-
-  // Start from the last stored position, else the city centre. Restore the server's availability once,
-  // on first load only: re-applying it on every refetch could undo a switch the rider just made.
-  const [restored, setRestored] = useState(false);
-  useEffect(() => {
-    if (!p) return;
-    if (!posRef.current) setPos(p.location ? { lat: p.location.lat, lng: p.location.lng } : BENGALURU);
-    if (!restored) {
-      setRestored(true); // in the same update as `online`: the switch unlocks only with the saved state in place
-      if (p.availability === "ONLINE" && p.online) setOnline(true);
-    }
-  }, [p, restored]);
-
   const fetchOffers = useCallback(async () => {
     try {
       const r = await api<{ offers: Omit<Offer, "deadline">[] }>(`/api/riders/${id}/offers`, { token });
@@ -76,27 +50,6 @@ export default function RiderApp() {
       /* keep the last list; the next poll retries */
     }
   }, [id, token]);
-
-  // Next planned stops, first one first.
-  const orders: any[] = p?.active_orders ?? [];
-  // Kept between clock ticks: a new list makes the map upload its pins and frame itself again.
-  const stops = useMemo<Stop[]>(() => {
-    const active: any[] = p?.active_orders ?? [];
-    const planned = ((p?.route?.stops ?? []) as Stop[]).filter((s) => active.some((o) => o.id === s.order_id));
-    return planned.length ? planned : active.map((o) => (o.status === "PICKED_UP" ? { kind: "DROPOFF", ...o.dropoff, order_id: o.id } : { kind: "PICKUP", ...o.pickup, order_id: o.id }));
-  }, [p?.active_orders, p?.route]);
-  const target = stops[0] ?? null;
-
-  // The road path to the next stop, refreshed now and then in case the rider leaves it.
-  const nav = useQuery<{ path: Route | null }>({
-    queryKey: ["navigation", id, target?.order_id, target?.kind],
-    queryFn: () => api(`/api/riders/${id}/navigation`, { token }),
-    enabled: online && !!target,
-    refetchInterval: 15_000,
-  });
-  const path = target ? nav.data?.path ?? null : null;
-  const goal = useRef({ target, path });
-  goal.current = { target, path };
 
   const status = useEventStream(online ? "/api/events/stream" : null, token, (m) => {
     if (m.event.startsWith("offer_")) void fetchOffers();
@@ -117,57 +70,6 @@ export default function RiderApp() {
     return () => clearInterval(t);
   }, []);
 
-  // Device GPS.
-  useEffect(() => {
-    if (!online || source !== "gps") return;
-    if (!("geolocation" in navigator)) {
-      notify.error("This browser can't share your location");
-      setSource("sim");
-      return;
-    }
-    const w = navigator.geolocation.watchPosition(
-      (g) => setPos({ lat: g.coords.latitude, lng: g.coords.longitude }),
-      (err) => { notify.error(`Location is not available: ${err.message}`); setSource("sim"); },
-      { enableHighAccuracy: true, maximumAge: 2000 },
-    );
-    return () => navigator.geolocation.clearWatch(w);
-  }, [online, source, notify]);
-
-  // Simulated ride: one step a second along the path.
-  useEffect(() => {
-    if (!online || source !== "sim") return;
-    const t = setInterval(() => {
-      const { target, path } = goal.current;
-      if (posRef.current && target) setPos(advance(posRef.current, target, path, (speedKmh / 3.6) * (fast ? FAST_FORWARD : 1)));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [online, source, speedKmh, fast]);
-
-  // Location pings to the API every 5 s while online.
-  const lastSent = useRef<P | null>(null);
-  useEffect(() => {
-    if (!online) return;
-    const send = async () => {
-      const cur = posRef.current;
-      if (!cur) return;
-      const prev = lastSent.current;
-      const moved = prev ? haversine(prev, cur) : 0;
-      try {
-        await api(`/api/riders/${id}/location`, {
-          token,
-          body: { lat: cur.lat, lng: cur.lng, recorded_at: new Date().toISOString(), ...(prev && moved > 2 ? { heading: Math.round(bearing(prev, cur)), speed: moved / (PING_MS / 1000) } : {}) },
-        });
-        lastSent.current = cur;
-        setLastPing({ at: Date.now(), ok: true });
-      } catch (e) {
-        setLastPing({ at: Date.now(), ok: false, code: (e as ApiError).code });
-      }
-    };
-    void send();
-    const t = setInterval(send, PING_MS);
-    return () => clearInterval(t);
-  }, [online, id, token]);
-
   async function run(key: string, fn: () => Promise<string | void>) {
     setBusy(key);
     try {
@@ -181,7 +83,7 @@ export default function RiderApp() {
     }
   }
   const toggleOnline = (v: boolean) => run("online", async () => {
-    if (v && posRef.current) await api(`/api/riders/${id}/location`, { token, body: { lat: posRef.current.lat, lng: posRef.current.lng } });
+    if (v && pos) await api(`/api/riders/${id}/location`, { token, body: { lat: pos.lat, lng: pos.lng } });
     await api(`/api/riders/${id}/availability`, { token, body: { online: v } });
     setOnline(v);
     if (!v) setOffers([]);
@@ -280,15 +182,15 @@ export default function RiderApp() {
 
       <VStack gap={4} padding={5} className="border-t border-border">
         <Heading level={2}>Location</Heading>
-        <SegmentedControl label="Location source" value={source} onChange={(v) => setSource(v as "sim" | "gps")} layout="fill">
+        <SegmentedControl label="Location source" value={source} onChange={(v) => setSettings((s) => ({ ...s, source: v as "sim" | "gps" }))} layout="fill">
           <SegmentedControlItem value="sim" label="Simulated" />
           <SegmentedControlItem value="gps" label="This device" />
         </SegmentedControl>
         {source === "sim" && (
           <>
-            <Slider label="Speed" value={speedKmh} onChange={setSpeedKmh} min={10} max={45} step={5} formatValue={(v: number) => `${v} km/h`} valueDisplay="text" />
-            <Switch label="Fast-forward simulated movement" description={`${FAST_FORWARD} times faster, for demos`} value={fast} onChange={setFast} labelSpacing="spread" labelPosition="start" />
-            <Text type="supporting">The simulated position follows the route to your next stop. It goes to the server every 5 seconds, as from a phone.</Text>
+            <Slider label="Speed" value={speedKmh} onChange={(v: number) => setSettings((s) => ({ ...s, speedKmh: v }))} min={10} max={45} step={5} formatValue={(v: number) => `${v} km/h`} valueDisplay="text" />
+            <Switch label="Fast-forward simulated movement" description={`${FAST_FORWARD} times faster, for demos`} value={fast} onChange={(v) => setSettings((s) => ({ ...s, fast: v }))} labelSpacing="spread" labelPosition="start" />
+            <Text type="supporting">The simulated position follows the route to your next stop. It goes to the server every 5 seconds, as from a phone, also while this tab is in the background.</Text>
           </>
         )}
       </VStack>
