@@ -132,6 +132,13 @@ export function validateAnswer(answer: string, f: VerifiedFacts) {
   return { passed: issues.length === 0, issues };
 }
 
+/** What only the server may speak about: orders and people on the way, money, promises, and ways to reach someone. */
+const SERVER_ONLY = /\b(?:orders?|ordered|riders?|drivers?|couriers?|deliver\w*|parcels?|packages?|kitchen|arriv\w*|on (?:the|its|their) way|refund\w*|vouchers?|coupons?|discounts?|compensat\w*|credits?|offers?|free|cost\w*|price\w*|charge\w*|pa(?:y|id|yment)\w*|rs|rupees?|inr|call|e-?mail|whatsapp)\b|\b(?:your|the) (?:food|meal|dish)\b|[₹$€£@]|\d[\d\s-]{6,}\d|https?:|www\.|\b[\w-]+\.(?:com|in|org|net|io|app|dev)\b/i;
+/** Whether the model's own words may be shown: general talk that says nothing the tools would have to back up. */
+export function isGeneralTalk(text: string) {
+  return text.length > 0 && text.length <= 600 && !SERVER_ONLY.test(text) && validateAnswer(text, {}).passed;
+}
+
 /** The facts shown to the caller, copied from tool results and never from model text. */
 export function collectFacts(trace: ToolTrace[]) {
   const f: Record<string, any> = {};

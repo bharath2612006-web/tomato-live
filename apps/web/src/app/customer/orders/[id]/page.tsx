@@ -209,7 +209,7 @@ export default function TrackOrder() {
 
       <TicketPart torn>
         <Collapsible trigger="Help with this order" defaultIsOpen={false}>
-          <div className="h-96"><SupportChat token={token} orderId={id} /></div>
+          <div className="flex h-96 flex-col"><SupportChat token={token} orderId={id} /></div>
         </Collapsible>
       </TicketPart>
 

@@ -171,11 +171,12 @@ checks that the order belongs to the signed-in customer.
 
 `list_my_orders`, `get_order_details`, `get_order_status`, `get_payment_status`,
 `get_rider_location`, `get_dispatch_history`, `get_delivery_eta`, `get_delay_reason`,
-`get_order_timeline`, `get_cancellation_eligibility`, and `get_help_info` for topics outside the order records
-(a refund request, a changed address, allergies), which returns fixed sentences
+`get_order_timeline`, `get_cancellation_eligibility`, `find_food` for restaurants and menus, and `get_help_info` for
+topics outside the order records (a refund request, a changed address, "who are you?"), which returns fixed sentences
 
-The model chooses the tools. The answer itself is written by the server from their results, so the model can't
-add a status, time or cause of its own. [`grounding.ts`](apps/server/src/modules/support/grounding.ts) also
+The model chooses the tools. An answer about an order is written by the server from their results, so the model can't
+add a status, time or cause of its own. Only a question that has nothing to do with an order may be answered in the
+model's own words, and those are checked for anything about orders, money or promises first. [`grounding.ts`](apps/server/src/modules/support/grounding.ts) also
 checks the model's text. If it contradicts the tool results, the model has misunderstood them, and
 rules choose the tools instead; the answer is then labelled `deterministic`. The same happens when no model is
 configured, the provider fails, or the answer takes longer than 12 seconds.

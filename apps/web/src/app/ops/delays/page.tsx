@@ -107,7 +107,7 @@ export default function DelaysPage() {
             <TextInput label="Order ID" placeholder="Pick an order from the list or paste its ID" value={orderId} onChange={(v) => setOrderId(v.trim())} />
             <StackItem>
               {UUID.test(orderId)
-                ? <div className="h-[28rem]"><SupportChat key={orderId} token={token} orderId={orderId} /></div>
+                ? <div className="flex h-[28rem] flex-col"><SupportChat key={orderId} token={token} orderId={orderId} /></div>
                 : <EmptyState isCompact title="No order picked" description="Answers use the records of one order." />}
             </StackItem>
           </VStack>

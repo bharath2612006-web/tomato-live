@@ -247,8 +247,10 @@ or when the assigned rider has been silent longer than the offline threshold.
 tool results. `fallback_reason` appears when rules had to step in.
 
 Questions that no order record covers (a refund request, cold or missing food, a changed address, phone numbers,
-allergies, weather, thanks) go to the tool `get_help_info`. Its fixed sentences say what support can and can't do, so
-neither a rule nor a model can promise a refund or a new address.
+allergies, weather, thanks, "who are you?", how to order or pay, talking to a person) go to the tool `get_help_info`.
+Its fixed sentences say what support can and can't do, so neither a rule nor a model can promise a refund or a new address.
+"What should I eat?" and dish names go to `find_food`, which reads the open restaurants and their menus. A question about
+something else gets "I can only help with food orders", or a short answer from the model when one is connected.
 
 ## Other endpoints (used by the frontend; all in `/docs`)
 

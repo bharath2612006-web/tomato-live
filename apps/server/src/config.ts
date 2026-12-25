@@ -83,6 +83,8 @@ const schema = z.object({
   LLM_MODEL: z.string().default('gpt-4o-mini'),
   // Total time for one answer, tool rounds included; after it the rule-based answer is sent.
   LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(12_000),
+  // Questions a day that may use the model, for all customers together: a cap on its cost. After it, rules answer.
+  LLM_DAILY_LIMIT: z.coerce.number().int().min(0).default(1000),
   METRICS_TOKEN: z.string().default(''),
   LOG_LEVEL: z.string().default('info'),
   API_URL: z.string().default('http://localhost:4100'),

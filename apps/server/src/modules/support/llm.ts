@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { config } from '../../config';
+import { redis } from '../../lib/redis';
 
 /** Minimal OpenAI-compatible chat-completions client (works with OpenAI, Groq, OpenRouter, Ollama, vLLM...). */
 export type ChatMessage =
@@ -19,6 +20,18 @@ const Reply = z.object({
 });
 
 export const llmEnabled = () => config.LLM_PROVIDER === 'openai' && (!!config.LLM_API_KEY || config.LLM_BASE_URL.includes('localhost') || config.LLM_BASE_URL.includes('11434'));
+
+/** Counts one question against the day's limit. Without the counter no money is spent: rules answer. */
+export async function withinDailyLimit() {
+  const key = `llm:questions:${new Date().toISOString().slice(0, 10)}`;
+  try {
+    const n = await redis.incr(key);
+    if (n === 1) await redis.expire(key, 2 * 86_400);
+    return n <= config.LLM_DAILY_LIMIT;
+  } catch {
+    return false;
+  }
+}
 
 export async function chat(messages: ChatMessage[], tools: unknown[], timeoutMs: number) {
   const ctrl = new AbortController();

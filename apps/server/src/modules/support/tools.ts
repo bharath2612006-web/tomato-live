@@ -3,6 +3,7 @@ import { pool, one } from '../../db/pool';
 import { config } from '../../config';
 import { haversine } from '../../lib/geo';
 import type { Actor } from '../auth/auth';
+import { DELIVERY_FEE } from '../orders/service';
 import { CANCELLABLE_FROM } from '../orders/state-machine';
 import { trackingSnapshot } from '../tracking/routes';
 import { classifyOrder } from './data';
@@ -30,10 +31,45 @@ export const HELP = {
   weather_or_traffic: "I can't see the weather or traffic, only the records of your order.",
   thanks: "You're welcome! Ask me any time about your order.",
   greeting: 'Hello! Ask me where your order is, when it arrives, or about its payment, items or cancellation.',
+  goodbye: 'Goodbye! Ask me any time about your order.',
+  about: "I'm the Tomato Live support assistant, an automatic one and not a person. I look things up in your order's own records.",
+  what_i_can_do: 'I can tell you where your order is, when it should arrive, why it is late, whether the payment went through, who your rider is, what you ordered and whether you can still cancel. I can also suggest dishes from our restaurants.',
+  how_to_order: 'Choose a restaurant, add dishes to the cart, set where to deliver, then place the order and pay. The restaurant starts after the payment has succeeded.',
+  how_to_pay: 'You pay when you place the order. Payments on this demo site are simulated, so no real card, UPI or cash is used.',
+  how_it_works: 'You order and pay, the restaurant accepts and cooks, and when the food is ready it is offered to the nearest free rider, who has 30 seconds to accept before it goes to the next one. Then you follow the rider live on the map.',
+  human: "I can't connect you to a person in this chat, but I can look up anything in your order's records.",
+  tomato_live: 'Tomato Live delivers food in Bengaluru: you order from a restaurant, the nearest free rider brings it, and you follow both live on the map.',
+  delivery_fee: `Delivery costs ₹${(DELIVERY_FEE / 100).toFixed(2)} for each order from a menu. The cart shows the full price before you pay.`,
+  discounts: 'There are no discounts, coupons or minimum order amounts on Tomato Live.',
+  account: "I can't create or change accounts or passwords in this chat. The sign-in page is the place for that.",
+  language: 'I understand English best, and simple questions in Hindi such as "mera order kahan hai".',
+  off_topic: "I'm not sure about that one: I can only help with food orders on Tomato Live, such as where an order is, why it is late, payment, cancelling, or what to eat.",
   other: "I'm not sure I can help with that.",
+  /** Read by the model, never by a customer: the one topic it answers in its own words (service.ts). */
+  general: "Not about an order. Answer it yourself in at most three short sentences, or say that you don't know. Don't mention orders, riders, deliveries, prices, offers, links or phone numbers.",
 } as const;
 export type HelpTopic = keyof typeof HELP;
 const HelpArg = z.strictObject({ topic: z.enum(Object.keys(HELP) as [HelpTopic, ...HelpTopic[]]) });
+
+const FoodArg = z.strictObject({ search: z.string().max(1000).nullish() });
+/** Words of a food question that name no dish. */
+const NOT_FOOD = new Set('the and any all are can you your have has had with for from what which where who want need like something anything some give show tell see get eat eating food foods dish dishes menu menus restaurant restaurants suggest recommend order ordering good best nice nearby near today now please hungry cheap'.split(' '));
+
+/**
+ * Open demo and real restaurants, and the available dishes that fit the words asked for, best match first. One word
+ * of a restaurant's name is not enough: "I live in a green house" is not about the Dosa House.
+ */
+async function findFood(search: string) {
+  const words = [...new Set(search.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length > 2 && !NOT_FOOD.has(w)).map((w) => (w.length > 4 ? w.replace(/s$/, '') : w)))].slice(0, 20);
+  const OPEN = `restaurants r join users u on u.id=r.id and (u.tag is null or u.tag='demo') and r.is_open`;
+  const dishes = words.length ? (await pool.query(
+    `select m.name dish, r.name restaurant, m.price price_paise from menu_items m join ${OPEN} on r.id=m.restaurant_id
+      cross join lateral (select count(*) filter (where m.name ~* re) dish, count(*) filter (where r.cuisine ~* re) cuisine, count(*) filter (where r.name ~* re) place
+                            from unnest($1::text[]) w cross join lateral (select '\\m' || w || '(s|es)?\\M' re) p) x
+      where m.available and (x.dish > 0 or x.cuisine > 0 or x.place > 1) order by x.dish desc, x.cuisine + x.place desc, r.rating desc nulls last, m.sort_order, m.name limit 5`, [words])).rows : [];
+  const restaurants = (await pool.query(`select r.name, r.cuisine, r.prep_minutes from ${OPEN} order by r.rating desc nulls last, r.name limit 8`)).rows;
+  return { dishes, restaurants };
+}
 
 const TOO_LATE: Record<string, string> = { READY: 'the food is ready', PICKED_UP: 'the rider has the food', DELIVERED: 'it has been delivered', CANCELLED: 'it is already cancelled' };
 
@@ -61,7 +97,8 @@ export const TOOL_DEFS = [
   ['get_delay_reason', 'Delay classification from real timestamps and dispatch events, with evidence.', { order_id: 'string' }],
   ['get_order_timeline', 'Chronological status history.', { order_id: 'string' }],
   ['get_cancellation_eligibility', 'Whether the customer can cancel this order now, and why.', { order_id: 'string' }],
-  ['get_help_info', 'What support can and cannot do about a topic that no order record covers: a refund request, bad, cold, wrong or missing food, an order that never came, a complaint about a person, ingredients or allergies, changing the address or items, phone numbers, weather or traffic, thanks, a greeting. Use "other" for anything else.', { topic: 'string' }],
+  ['find_food', 'Restaurants that are open and dishes that are available, with prices. For what to eat, a menu, or which restaurant has a dish. `search`: a dish, cuisine or restaurant name; leave it empty to list the restaurants.', { search: 'string' }],
+  ['get_help_info', 'What support can and cannot do about a topic that no order record covers: a refund request, bad, cold, wrong or missing food, an order that never came, a complaint about a person, ingredients or allergies, changing the address or items, phone numbers, weather or traffic, who you are, what you can do, how ordering, paying or delivery works, the delivery fee, discounts, accounts and passwords, languages, what Tomato Live is, wanting a person, thanks, a greeting, goodbye. Use "general" for a question that has nothing to do with food orders, and "other" when you do not understand it.', { topic: 'string' }],
 ] as const;
 
 export type ToolName = (typeof TOOL_DEFS)[number][0];
@@ -70,7 +107,9 @@ export const openAiTools = TOOL_DEFS.map(([name, description, params]) => ({
   type: 'function' as const,
   function: {
     name, description,
-    parameters: 'topic' in params
+    parameters: 'search' in params
+      ? { type: 'object', properties: { search: { type: 'string' } }, additionalProperties: false }
+      : 'topic' in params
       ? { type: 'object', properties: { topic: { type: 'string', enum: Object.keys(HELP) } }, required: ['topic'], additionalProperties: false }
       : { type: 'object', properties: Object.fromEntries(Object.keys(params).map((k) => [k, { type: 'string', description: 'Leave out. Only the order being discussed can be looked up.' }])), additionalProperties: false },
   },
@@ -88,6 +127,10 @@ export async function runTool(ctx: ToolCtx, name: string, args: unknown): Promis
   if (name === 'get_help_info') {
     const help = HelpArg.safeParse(args);
     return help.success ? { topic: help.data.topic, info: HELP[help.data.topic] } : { error: 'INVALID_ARGUMENTS', message: `topic must be one of: ${Object.keys(HELP).join(', ')}` };
+  }
+  if (name === 'find_food') {
+    const food = FoodArg.safeParse(args);
+    return food.success ? findFood(food.data.search ?? '') : { error: 'INVALID_ARGUMENTS', message: 'Only `search` (text) is accepted.' };
   }
   const arg = OrderArg.safeParse(args);
   if (!arg.success) return { error: 'INVALID_ARGUMENTS', message: 'Only order_id (a UUID) is accepted; leave it out for the order being discussed.' };

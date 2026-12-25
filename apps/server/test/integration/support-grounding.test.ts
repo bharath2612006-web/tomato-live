@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 type Call = { name: string; args?: string };
 let script: { calls?: Call[]; say?: unknown; raw?: (res: ServerResponse) => void } = {};
 let server: Server;
+let lastMessages: unknown[] = [];
 let h: typeof import('../helpers');
 let pool: typeof import('../../src/db/pool').pool;
 
@@ -16,6 +17,7 @@ beforeAll(async () => {
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       if (script.raw) return script.raw(res);
+      lastMessages = JSON.parse(body).messages;
       const used = JSON.parse(body).messages.some((m: any) => m.role === 'tool');
       const message = used || !script.calls?.length
         ? { content: script.say ?? 'Here you go.' }
@@ -219,5 +221,68 @@ describe('riders', () => {
     expect(y.answer).toMatch(/No reliable ETA/);
     expect(y.facts.eta_minutes).toBeNull();
     expect(y.facts.delay_category).toBe('RIDER_OFFLINE');
+  });
+});
+
+describe('general questions, where the model may use its own words', () => {
+  const GENERAL: Call[] = [{ name: 'get_help_info', args: '{"topic":"general"}' }];
+  const customer = async () => {
+    const a = await h.actors({ near: h.uniqueCenter() });
+    await h.placeOrder(a.customers[0]!.token, a.restaurants[0]!.id);
+    return a.customers[0]!;
+  };
+
+  it('a question that has nothing to do with orders is answered by the model', async () => {
+    script = { calls: GENERAL, say: 'Paris is the capital of France.' };
+    const r = await ask(await customer(), 'What is the capital of France?');
+    expect(r).toMatchObject({ mode: 'llm', answer: 'Paris is the capital of France.', facts: {}, validation: { passed: true } });
+  });
+
+  it('its words are not shown when they touch an order, money, contact details or a promise', async () => {
+    const c = await customer();
+    for (const say of [
+      'Your order was delivered.', 'The rider is almost there.', 'You will get a voucher.', 'I refunded you.', 'It costs ₹200.', 'It is free of charge for you.',
+      'Call 98765 43210.', 'See https://example.com for more.', 'Write to help@example.com.', 'It arrives in 5 minutes.', 'x'.repeat(601), '',
+    ]) {
+      script = { calls: GENERAL, say };
+      const r = await ask(c, 'What is the capital of France?');
+      expect([say, r.mode, r.answer]).toEqual([say, 'deterministic', expect.stringMatching(/only help with/)]);
+    }
+  });
+
+  it('a question about the order never gets the model\'s own words, even if the model calls it general', async () => {
+    const c = await customer();
+    for (const q of ['Where is my order?', 'why is it so late', 'is my food here yet?']) {
+      script = { calls: GENERAL, say: 'Enjoy the biryani while it is hot!' };
+      const r = await ask(c, q);
+      expect(r.answer).not.toMatch(/biryani/);
+      expect([q, r.mode, r.facts.status]).toEqual([q, 'deterministic', 'PLACED']);
+    }
+  });
+
+  it('the model sees the last questions of the same conversation, and nobody else\'s', async () => {
+    const c = await customer(), other = await customer();
+    script = { calls: STATUS_CALL };
+    await ask(other, 'A private question of another customer');
+    await ask(c, 'Where is my order?');
+    await ask(c, 'and why?');
+    const seen = JSON.stringify(lastMessages);
+    expect(seen).toMatch(/Where is my order\?/);
+    expect(seen).toMatch(/waiting for the restaurant to accept/);
+    expect(seen).not.toMatch(/private question/);
+  });
+
+  it('after the daily number of model questions, rules answer', async () => {
+    const { config } = await import('../../src/config');
+    const before = config.LLM_DAILY_LIMIT;
+    const c = await customer();
+    script = { calls: STATUS_CALL };
+    expect((await ask(c, 'Where is my order?')).mode).toBe('llm');
+    config.LLM_DAILY_LIMIT = 1;
+    try {
+      expect(await ask(c, 'Where is my order?')).toMatchObject({ mode: 'deterministic', facts: { status: 'PLACED' }, fallback_reason: expect.stringMatching(/daily limit/) });
+    } finally {
+      config.LLM_DAILY_LIMIT = before;
+    }
   });
 });

@@ -132,4 +132,85 @@ describe('support answers the question that was asked', () => {
     }
     expect((await pool.query(`select count(*) n from support_conversations where customer_id=$1`, [other.id])).rows[0].n).toBe(2);
   });
+
+  it('questions that are not about an order get an answer of their own, without order details', async () => {
+    const customers = [(await assigned()).c, (await assigned()).c]; // each may ask 20 questions a minute
+    const ORDER_FACTS = /ready at the restaurant|on schedule|about \d+ min|km from you|You ordered/;
+    const cases: Array<[q: string, says: RegExp]> = [
+      ['who are you?', /assistant/i],
+      ['are you a robot', /assistant/i],
+      ['what can you do?', /where your order is/i],
+      ['help', /where your order is/i],
+      ['how are you', /^Hello/],
+      ['How do I place an order?', /choose a restaurant/i],
+      ['how can I pay?', /simulated/i],
+      ['do you accept UPI or cash', /simulated/i],
+      ['How does this app work?', /nearest free rider/i],
+      ['how is the rider chosen', /nearest free rider/i],
+      ['can I talk to a human', /can't connect you/i],
+      ['tell me a joke', /only help with/i],
+      ['what is 2 + 2', /only help with/i],
+      ['who is the president of France', /only help with/i],
+      ['ok', /^You're welcome/],
+      ['bye', /^Goodbye/],
+      ['who made you', /assistant/i],
+      ['what is tomato live', /delivers food in Bengaluru/],
+      ['can you speak hindi', /English best/],
+      ['can you help me', /where your order is/i],
+      ['do you offer discounts', /no discounts/],
+      ['what is the delivery fee', /₹30\.00/],
+      ['reset my password', /can't create or change accounts/],
+      ['I have a problem', /where your order is/i],
+      ['is it safe to pay here', /simulated/],
+      ['does the restaurant use nuts', /ingredients/i],
+      ['I love you', /only help with/i], // no rule knows it and no order is mentioned
+    ];
+    for (const [i, [q, says]] of cases.entries()) {
+      const { answer, tool_calls } = await ask(customers[i % 2]!, q);
+      expect([q, answer]).toEqual([q, expect.stringMatching(says)]);
+      expect([q, answer]).toEqual([q, expect.not.stringMatching(ORDER_FACTS)]);
+      expect([q, tool_calls.map((t: { name: string }) => t.name)]).toEqual([q, ['get_help_info']]);
+    }
+  });
+
+  it('spelling mistakes and one-word follow-ups are understood', async () => {
+    const { c } = await assigned();
+    const cases: Array<[q: string, says: RegExp, not?: RegExp]> = [
+      ['wher is my ordr', /ready at the restaurant.* km from you/, /not sure/],
+      ['give me a refnd', /can't issue refunds/, /not sure/],
+      ['cancle it', /can no longer be cancelled/i, /not sure/],
+      ['why?', /on schedule/],
+      ['and the payment?', /payment of .* succeeded/],
+      ['who are you, and where is my order?', /assistant.*ready at the restaurant/i],
+    ];
+    for (const [q, says, not] of cases) {
+      const { answer } = await ask(c, q);
+      expect([q, answer]).toEqual([q, expect.stringMatching(says)]);
+      if (not) expect([q, answer]).toEqual([q, expect.not.stringMatching(not)]);
+    }
+  });
+
+  it('food questions are answered from the restaurants and menus in the database', async () => {
+    const c = (await actors({ near: uniqueCenter() })).customers[0]!;
+    const name = `Dosa Test ${Date.now()}`;
+    const owner = (await pool.query(`insert into users(role, name, email, tag) values ('RESTAURANT', $1, $2, 'demo') returning id`, [name, `${Date.now()}@menu.test`])).rows[0].id;
+    try {
+      await pool.query(`insert into restaurants(id, name, cuisine, address, location, prep_minutes, is_open) values ($1, $2, 'South Indian', 'Test road', ST_SetSRID(ST_MakePoint(77.6, 12.9), 4326)::geography, 12, true)`, [owner, name]);
+      await pool.query(`insert into menu_items(restaurant_id, name, price, is_veg, available) values ($1, 'Ghee Podi Dosa', 14900, true, true), ($1, 'Sold Out Vada', 5000, true, false)`, [owner]);
+      const x = await ask(c, 'suggest something to eat');
+      expect(x.answer).toContain(name);
+      expect(x.tool_calls).toEqual([{ name: 'find_food', args: expect.any(Object) }]);
+      const y = await ask(c, 'which restaurant has podi dosa?');
+      expect(y.answer).toMatch(new RegExp(`Ghee Podi Dosa from ${name}, ₹149\\.00`));
+      expect((await ask(c, 'show me the menu for vada')).answer).not.toMatch(/Sold Out Vada/);
+      expect((await ask(c, 'do you have podi')).answer).toMatch(/Ghee Podi Dosa/); // a dish, though no rule knows the words
+      expect((await ask(c, 'how much is a podi dosa?')).answer).toMatch(/₹149\.00/);
+      expect((await ask(c, 'what time do you close')).answer).toMatch(/^Open now: /);
+      const z = await ask(c, 'is there a chinese restaurant');
+      expect([z.answer, z.tool_calls.length]).toEqual([expect.stringMatching(/^Open now: /), 1]);
+      expect((await ask(c, 'I live in a test house')).answer).toMatch(/only help with/); // one word of a restaurant's name
+    } finally {
+      await pool.query(`delete from users where id=$1`, [owner]);
+    }
+  });
 });

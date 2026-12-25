@@ -103,7 +103,7 @@ silent riders run in one worker at a time.
 
 ## Road routes
 
-`lib/routing.ts` asks a self-hosted OSRM for road distances and route shapes (400 ms limit).
+`lib/routing.ts` asks a self-hosted OSRM for the shortest road and its shape (400 ms limit).
 Three failures in a row stop calls for 10 s. Without an answer, the distance is straight
 line × `ROAD_FACTOR` (1.5). Every response carries `basis`: `road_route` or
 `estimated_road_distance`. The routing service is never called inside a database transaction,
@@ -226,10 +226,15 @@ flowchart LR
 ```
 
 The model only decides **which tools** answer the question. Its own text is checked and then thrown away:
-every sentence a customer reads is written by `writeAnswer()` from tool results. A false claim that the check
+every sentence about an order is written by `writeAnswer()` from tool results. A false claim that the check
 misses can therefore not reach anyone. All tools are bound to one order, chosen before the model is asked, so
 facts of two orders can't be mixed. Topics outside the order records, such as a refund or a new address, are answered
 with fixed sentences from `get_help_info`: the model names the topic, never the promise.
+
+There is one exception. A question that has nothing to do with an order ("what is the capital of France?") may be
+answered in the model's own words. The server allows it only if the model used no other tool, the question has no word
+about orders, and the text says nothing about orders, riders, money, promises or contact details (`isGeneralTalk()`).
+Otherwise the rules answer. `LLM_DAILY_LIMIT` caps how many questions a day may use the model.
 
 ## Delivery guarantees (honest version)
 

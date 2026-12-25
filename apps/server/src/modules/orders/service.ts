@@ -12,7 +12,7 @@ import { closePendingOffers, releaseAssignment } from '../dispatch/capacity';
 import type { CreateOrderInput } from './body';
 export { CreateOrderBody } from './body';
 
-const DELIVERY_FEE = 3000;          // ₹30.00 in paise
+export const DELIVERY_FEE = 3000;          // ₹30.00 in paise
 const MAX_DELIVERY_DISTANCE_M = 20_000;
 /** ₹10 lakh in paise. 30 lines of 50 at the highest price would not fit the integer columns, and no payment could match. */
 const MAX_ORDER_TOTAL = 100_000_000;
