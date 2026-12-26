@@ -7,7 +7,7 @@ It runs **only in the worker**, triggered by the BullMQ `dispatch` queue. Jobs c
 - the 1 s sweeper (`dueOrders()`), for READY orders whose retry time has come and that have no live offer,
 - a "kick" when a rider comes online or frees capacity (`reconsiderNear()` makes nearby waiting orders due now).
 
-Each job is deduplicated with `jobId: dispatch-<orderId>`. Duplicates that slip through are
+Each job is deduplicated by order until it succeeds or has failed for good (`enqueueDispatch()`). Duplicates that slip through are
 harmless (see `concurrency.md`).
 
 ## Steps (one transaction)

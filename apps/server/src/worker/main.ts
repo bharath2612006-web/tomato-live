@@ -41,7 +41,7 @@ const expiryWorker = new Worker(QUEUE.expiry, async (job) => ({ expired: await e
 });
 
 for (const w of [dispatchWorker, expiryWorker]) {
-  w.on('failed', (job, err) => logger.warn({ queue: w.name, job: job?.id, attempts: job?.attemptsMade, err: err.message }, 'job failed'));
+  w.on('failed', (job, err) => logger.warn({ queue: w.name, job: job?.deduplicationId ?? job?.id, attempts: job?.attemptsMade, err: err.message }, 'job failed'));
   w.on('error', (err) => logger.error({ err: err.message, queue: w.name }, 'worker error'));
 }
 

@@ -63,7 +63,8 @@ flowchart TB
 6. If a rider accepts and then sends no location for 3 minutes before pickup, the order is taken
    back and offered to the next rider.
 
-Because the event commits together with the status, a crash can delay a dispatch but not lose it.
+Because the event commits together with the status, a crash can delay a dispatch but not lose it. Every second the worker
+also looks in PostgreSQL for waiting orders and queues them again, including those whose job has failed for good.
 Events can be delivered more than once, so every consumer is safe to repeat.
 
 More: [processes and sequence diagrams](docs/architecture.md),

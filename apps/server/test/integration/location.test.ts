@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pool } from '../../src/db/pool';
 import { redis, createRedis } from '../../src/lib/redis';
-import { dispatchQueue } from '../../src/lib/queues';
 import { CH } from '../../src/modules/tracking/live';
-import { api, actors, dispatch, expectStatus, invariantsOk, readyOrder, uniqueCenter } from '../helpers';
+import { api, actors, dispatch, expectStatus, invariantsOk, queuedJob, readyOrder, uniqueCenter } from '../helpers';
 
 afterEach(async () => { await invariantsOk(); });
 
@@ -58,10 +57,13 @@ describe('GPS freshness is not the same as being connected', () => {
     const { r, near } = await one();
     expectStatus(await api('POST', `/api/riders/${r.id}/availability`, { token: r.token, body: { online: false } }), 200);
     await pass(r.id, 120);
-    await (await dispatchQueue().getJob(`kick-${r.id}`))?.remove();
+    await (await queuedJob(`kick-${r.id}`))?.remove();
     const p = await ping(r, near);
     expect(p.body).toMatchObject({ accepted: true, applied: true, online: false, connected: true, availability: 'OFFLINE', gps: 'fresh', came_online: false });
-    expect(await dispatchQueue().getJob(`kick-${r.id}`)).toBeUndefined();
+    expect(await queuedJob(`kick-${r.id}`)).toBeUndefined();
+    // Switching themselves on does start one.
+    expectStatus(await api('POST', `/api/riders/${r.id}/availability`, { token: r.token, body: { online: true } }), 200);
+    await vi.waitFor(async () => expect((await queuedJob(`kick-${r.id}`))?.data).toEqual({ riderId: r.id }));
   });
 });
 

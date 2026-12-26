@@ -2,9 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { pool } from '../../src/db/pool';
 import { config } from '../../src/config';
 import { dispatchOrder, expireOffer, expireOverdueOffers, releaseSilentRiders } from '../../src/modules/dispatch/engine';
-import { dispatchQueue } from '../../src/lib/queues';
 import { drainOutbox } from '../../src/worker/relay';
-import { api, actors, dispatch, expectStatus, invariantsOk, readyOrder, riderLoad, uniqueCenter } from '../helpers';
+import { api, actors, dispatch, expectStatus, invariantsOk, queuedJob, readyOrder, riderLoad, uniqueCenter } from '../helpers';
 
 afterEach(async () => { await invariantsOk(); });
 
@@ -71,7 +70,7 @@ describe('accepting needs a rider who is switched on', () => {
   it('queues the order for dispatch again through the outbox, not in the request', async () => {
     const x = await offered();
     await drainOutbox();
-    const job = async () => dispatchQueue().getJob(`dispatch-${x.o.id}`);
+    const job = () => queuedJob(`dispatch-${x.o.id}`);
     await (await job())?.remove(); // left by order.ready; no worker runs in this test
     await available(x.rd, false);
     expect((await accept(x.rd, x.offerId)).status).toBe(409);

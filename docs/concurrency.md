@@ -37,7 +37,7 @@ there each one either runs a single guarded `UPDATE` or takes the row lock last.
 | 4 | Cancelled or delivered orders get no assignment | `orders_rider_when_moving` CHECK; status re-read under lock | accept returns `409 ORDER_NOT_AVAILABLE` and closes the offer |
 | 5 | At most one pending offer per order | `dispatch_offers_one_pending_per_order` partial unique index `(order_id) WHERE status='PENDING'` | dispatch skips when an unexpired PENDING offer exists |
 | 6 | Capacity is released exactly once | guarded `UPDATE … WHERE status='PENDING'` / `'ACTIVE'` … `RETURNING`; `load-1` only for returned rows (`capacity.ts`) | |
-| 7 | Duplicate jobs create no duplicate offers or assignments | invariants 1 and 5 plus the order lock | BullMQ `jobId: dispatch-<orderId>` dedupe |
+| 7 | Duplicate jobs create no duplicate offers or assignments | invariants 1 and 5 plus the order lock | BullMQ deduplication by order, `dispatch-queue.test.ts` |
 | 8 | An expired offer can't be accepted even if its expiry job hasn't run | `clock_timestamp()` comparison inside the accept transaction | 1 s sweeper `expireOverdueOffers()` |
 | – | No acceptance before payment | `orders_paid_before_accept CHECK (status IN ('PLACED','CANCELLED') OR payment_status IN ('PAID','REFUNDED'))` | `checkTransition()` |
 | – | Money adds up | `orders_total_sum CHECK (total = subtotal + delivery_fee)`; integer paise | |
@@ -101,6 +101,7 @@ once `load = capacity`, and dispatch moves to the next-nearest candidate.
 | Different event id for an already-paid order | Recorded as `IGNORED_ALREADY_PAID` → 409, no side effects | #8 |
 | 100 parallel creates with one Idempotency-Key | PK `(customer_id, operation, key)` claim; exactly 1 order, 100 identical responses | #1 |
 | Worker crash after creating an offer | The offer exists with `expires_at`; the sweeper expires it if the delayed job is lost; the order redispatches | #10 |
+| PostgreSQL away until a dispatch job has used up its attempts | The failed job no longer counts as a duplicate, so the sweeper queues the order again | `dispatch-queue.test.ts` |
 | Silent rider's order taken back vs their pickup | Both lock the order first; the sweep reads its conditions again after the lock, so exactly one wins and the slot is released at most once | `recovery.test.ts` |
 | Payment vs customer cancellation | Both lock the order; either the cancellation refunds the payment or the late payment is stored as refunded | `recovery.test.ts` |
 | Rider goes silent | Eligibility checks the age of the last contact and of the last position at query time; no cleanup job required | #11 & 13 |

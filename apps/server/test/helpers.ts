@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 
 import { buildApp } from '../src/api/app';
 import { pool } from '../src/db/pool';
+import { dispatchQueue } from '../src/lib/queues';
 import { redis } from '../src/lib/redis';
 import { dispatchOrder } from '../src/modules/dispatch/engine';
 
@@ -71,6 +72,12 @@ export function expectStatus(r: Res, status: number) {
 
 /** Run dispatch directly (what the worker does) and return the result. */
 export const dispatch = (orderId: string) => dispatchOrder(orderId, 'test');
+
+/** The job queued for this order (`dispatch-<id>`) or rider (`kick-<id>`), if there is one. */
+export async function queuedJob(key: string) {
+  const id = await dispatchQueue().getDeduplicationJobId(key);
+  return id ? dispatchQueue().getJob(id) : undefined;
+}
 
 export async function riderLoad(riderId: string) {
   return (await pool.query(`select load from riders where id=$1`, [riderId])).rows[0].load as number;

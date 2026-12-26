@@ -49,7 +49,7 @@ and [runs at real speeds, with failures and over a longer time](docs/performance
 
 ## Feature status
 
-Checked on 26 December 2026: all 410 server tests pass, and 18 of the 20 browser tests. The other two, for Google sign-in,
+Checked on 26 December 2026: all 414 server tests pass, and 18 of the 20 browser tests. The other two, for Google sign-in,
 need a test client ID and run in CI.
 
 | Requirement | Status | Checked by |
@@ -57,7 +57,7 @@ need a test client ID and run in CI.
 | M1 Sign-in, roles, validation, one error format | ✅ | `security.test.ts`, `sessions.test.ts` |
 | M2 Order states, idempotent creation | ✅ | `state-machine.test.ts`, `lifecycle.test.ts`, 100 parallel creates in `races.test.ts` |
 | M3 Rider locations, offline after 60 s | ✅ | `location.test.ts`, `lifecycle.test.ts`, `overload.test.ts` |
-| M4 Dispatch, 30 s offers, no double assignment | ✅ | `races.test.ts`, `candidates.test.ts`, `accept-eligibility.test.ts`, `recovery.test.ts` |
+| M4 Dispatch, 30 s offers, no double assignment | ✅ | `races.test.ts`, `candidates.test.ts`, `accept-eligibility.test.ts`, `recovery.test.ts`, `dispatch-queue.test.ts` |
 | M5 Live tracking and ETA | ✅ | `tracking.test.ts`, `tracking-reliability.test.ts`, `order-lifecycle.spec.ts` |
 | M6 Signed payment webhook | ✅ | `signature.test.ts`, `security.test.ts`, `races.test.ts` |
 | M7 AI support and delay reasons | 🟡 Works with rules. The language-model path is tested against a mock server, not a real model. | `support.test.ts`, `support-questions.test.ts`, `support-grounding.test.ts`, `delays.test.ts` |
@@ -258,7 +258,7 @@ tests, documentation and interface.
 | 22 Dec | Claude Opus 5.5 | Simulator and kitchen fixes, screenshots |
 | 23 Dec | Claude Opus 5.6 | Road routes, sessions, overload handling, several instances, new interface, `ARCHITECTURE.md` |
 | 24 Dec | Claude Opus 5.6 | Stricter support checks, stuck orders, late payments, Google sign-in, second audit, load scenarios, CI |
-| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README, deployment, riders that keep moving in a background tab, shortest routes |
+| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README, deployment, riders that keep moving in a background tab, shortest routes, dispatch after a database outage |
 
 Other tools: Watermelon UI (first interface, since replaced) and Astryx (current interface).
 
@@ -273,6 +273,7 @@ generic, had the listed limitations fixed, and decided what was published.
 - An order near 20 unsuitable riders never reached the suitable one behind them.
 - A rider who had gone offline could still accept an offer; the first fix then also refused some on-time accepts.
 - Orders that never found a rider were retried forever.
+- An order whose dispatch job failed five times in a row, as in a database outage of 8 seconds or more, was never offered to a rider again.
 - PostgreSQL `NOTIFY` made commits wait for each other under load, so a Redis message replaced it.
 - Support answered "my food is cold" with the payment status.
 - After a sudden change of position, such as switching to GPS, the rider app sent an impossible speed and the API refused its reports.

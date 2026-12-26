@@ -87,7 +87,9 @@ Every state change follows one pattern (`src/lib/outbox.ts` → `emit()`):
 
 Because the outbox row commits atomically with the state change, a crash can only delay
 an event, never lose it. That is why dispatch can never be "forgotten" for a READY order.
-The 1 s sweeper also re-enqueues any READY order whose `next_dispatch_at` is due.
+The 1 s sweeper also re-enqueues any READY order whose `next_dispatch_at` is due. A second job for
+an order is ignored while its first is waiting, running or being retried, but not once that job has
+failed for good (five attempts in about 8 s), so an outage of PostgreSQL can't leave an order behind.
 
 ## Running several instances
 
@@ -239,9 +241,10 @@ Otherwise the rules answer. `LLM_DAILY_LIMIT` caps how many questions a day may 
 ## Delivery guarantees (honest version)
 
 - **Outbox to Redis:** at-least-once. Duplicates are possible after a crash between publish
-  and commit. Consumers dedupe through DB state and BullMQ `jobId`s.
+  and commit. Consumers dedupe through DB state, and BullMQ ignores a second job for the same order, rider or offer.
 - **Dispatch jobs:** at-least-once. `dispatchOrder()` is idempotent: it takes the order row
-  lock, and an existing unexpired PENDING offer means "skip".
+  lock, and an existing unexpired PENDING offer means "skip". If a worker is killed in the middle of
+  a dispatch job, BullMQ hands the job to a worker again after up to 60 s.
 - **SSE:** best-effort live delivery. Status events are replayable from the per-order stream
   (`Last-Event-ID`); location and ETA events are droppable by design, since newer ones
   supersede them.

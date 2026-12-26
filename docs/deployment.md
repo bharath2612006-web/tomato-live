@@ -147,10 +147,10 @@ are rebuilt.
 
 | What happened | What the system does | What you do |
 | --- | --- | --- |
-| Worker crashed | Another copy, or the restarted one, continues. Its database transaction rolled back, and overdue offers and waiting orders are found within a second or two of its start. | Nothing |
+| Worker crashed | Another copy, or the restarted one, continues. Its database transaction rolled back, and overdue offers and waiting orders are found within a second or two of its start. An order it was dispatching at that very moment can wait up to 60 s. | Nothing |
 | API crashed | Clients retry; an `Idempotency-Key` makes repeating an order safe. | Nothing |
 | Redis restarted or lost its data | Events wait in the `outbox` table and are published afterwards. The worker finds waiting orders in PostgreSQL. | Nothing |
-| PostgreSQL restarted | Requests get 503 until it is back; processes reconnect. | Nothing |
+| PostgreSQL restarted | Requests get 503 until it is back; processes reconnect, and waiting orders are queued again, also those whose job used up its attempts. | Nothing |
 | An event failed ten times | It is parked, and later events of that order wait behind it. | Read the reason on the System page, fix it, press **Publish them again** |
 | PostgreSQL restored from a backup | Queues and live messages in Redis are newer than the database. | Stop API and worker, `redis-cli FLUSHDB`, start them again |
 | Lost or leaked `JWT_SECRET` | | Set a new one and restart: everybody signs in again |
