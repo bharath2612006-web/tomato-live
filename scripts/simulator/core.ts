@@ -256,6 +256,8 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     return r;
   };
   const until = async (fn: () => boolean) => { while (!fn()) await sleep(200); };
+  /** Sleeps, but not beyond a stop: whoever waits must look at control.stopped afterwards. */
+  const wait = async (ms: number) => { const end = Date.now() + ms; for (let left = ms; left > 0 && !control.stopped; left = end - Date.now()) await sleep(Math.min(left, 100)); };
   const waitIfPaused = async () => { while (control.paused && !control.stopped) await sleep(200); };
 
   // 1) Actors
@@ -366,6 +368,7 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     let wentOffline = false;
     while (!control.stopped) {
       await waitIfPaused();
+      if (control.stopped) break;
       const now = Date.now();
       if (goesOffline && !wentOffline && now > offlineAt) { r.silentUntil = now + 70_000; wentOffline = true; }
       const silent = now < r.silentUntil;
@@ -417,7 +420,7 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
           void handleOffer(r, off, o);
         }
       }
-      await sleep(tick);
+      await wait(tick);
     }
   };
 
@@ -441,7 +444,8 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
       m.offers_ignored++;
       if (cfg.lateAcceptProbe) {
         // Accept after the 30s window: must be rejected with 409 OFFER_EXPIRED.
-        await sleep(31_500);
+        await wait(31_500);
+        if (control.stopped) return;
         m.late_accept_probes++;
         const late = await http('POST', `/api/riders/${r.a.id}/offers/${off.offer_id}/accept`, r.a.token);
         if (late.status === 409) m.late_accept_rejected++;
@@ -450,7 +454,8 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
       return;
     }
     const [quick, slow] = cfg.acceptDelaySec;
-    await sleep((quick + rnd() * (slow - quick)) * 1000);
+    await wait((quick + rnd() * (slow - quick)) * 1000);
+    if (control.stopped) return;
     const path = `/api/riders/${r.a.id}/offers/${off.offer_id}/accept`;
     const attempts = cfg.duplicateAcceptProbe ? 3 : 1;
     const results = await Promise.all(Array.from({ length: attempts }, () => http('POST', path, r.a.token)));
@@ -501,7 +506,8 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
       o.status = 'CANCELLED'; m.orders_cancelled++;
     };
 
-    await sleep(200 + rnd() * 600);
+    await wait(200 + rnd() * 600);
+    if (control.stopped) return; // here and below: the clean-up cancels the order
     if (cancelAt === 0) return cancel(customer.token);
     const paid = rnd() < cfg.paymentSuccessProbability;
     const raw = JSON.stringify({ id: `evt_${randomUUID()}`, type: paid ? 'payment.succeeded' : 'payment.failed', data: { order_id: o.id, amount: o.total } });
@@ -535,18 +541,20 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
     }
     m.payments_verified++;
     if (cancelAt === 1) return cancel(customer.token);
-    await sleep(200 + rnd() * 800);
+    await wait(200 + rnd() * 800);
+    if (control.stopped) return;
     const acc = await sendStatus(o, restaurant.token, 'ACCEPTED');
     if (acc.status !== 200) return;
     m.orders_accepted_by_restaurant++;
     o.status = 'ACCEPTED';
     const [lo, hi] = cfg.prepSeconds;
-    await sleep((lo + rnd() * (hi - lo)) * 1000);
+    await wait((lo + rnd() * (hi - lo)) * 1000);
     await waitIfPaused();
+    if (control.stopped) return;
     if (cancelAt === 2) return cancel(restaurant.token);
     const rd = await sendStatus(o, restaurant.token, 'READY');
     if (rd.status === 200) { o.status = 'READY'; o.readyAt = Date.now(); m.orders_ready++; }
-    if (cancelAt === 3) { await sleep(rnd() * 25_000); await cancel(restaurant.token); }
+    if (cancelAt === 3) { await wait(rnd() * 25_000); if (!control.stopped) await cancel(restaurant.token); }
   };
 
   m.phase = 'running';
@@ -555,8 +563,9 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   const at = arrivalTimes(cfg.orders, cfg.durationSec, cfg.demandShape);
   for (let i = 0; i < cfg.orders && !control.stopped; i += cfg.burstSize) {
     await waitIfPaused();
+    if (control.stopped) break;
     for (let k = i; k < Math.min(i + cfg.burstSize, cfg.orders); k++) flows.push(orderFlow(k));
-    await sleep(((at[i + cfg.burstSize] ?? cfg.durationSec) - at[i]!) * 1000);
+    await wait(((at[i + cfg.burstSize] ?? cfg.durationSec) - at[i]!) * 1000);
   }
   let stoppedByUser = control.stopped; // the loop above exits early only on a user stop
   await Promise.all(flows);
@@ -565,13 +574,13 @@ export async function runSimulation(cfgIn: Partial<SimConfig> & { apiUrl: string
   m.phase = 'settling';
   const settleEnd = Date.now() + cfg.graceSec * 1000;
   const live = () => [...orders.values()].filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED' && o.status !== 'PLACED');
-  while (!control.stopped && Date.now() < settleEnd && live().length) await sleep(500);
+  while (!control.stopped && Date.now() < settleEnd && live().length) await wait(500);
   stoppedByUser ||= control.stopped; // a stop during settling also truncates the run
   control.stopped = true;              // from here on, only to end the rider loops
   await Promise.allSettled(riderLoops);
   clearInterval(progress);
-  // The last events may still be on their way.
-  await Promise.race([Promise.allSettled(streams), sleep(5000)]);
+  // The last events may still be on their way. After a stop, most orders have none left to wait for.
+  if (!stoppedByUser) await Promise.race([Promise.allSettled(streams), sleep(5000)]);
   closeStreams.abort();
   await Promise.allSettled(streams);
   measureTracking();

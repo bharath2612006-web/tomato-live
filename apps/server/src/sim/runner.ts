@@ -22,15 +22,18 @@ const worker = new Worker(QUEUE.sim, async (job) => {
   const preset = PRESETS[run.preset]!;
   await redis.set('sim:active', id, 'EX', 3600);
   const control: Control = { paused: false, stopped: false };
+  let stopping = false; // asked to; control.stopped is also set when a run ends by itself
+  let ended = false;
   const save = async (patch: Record<string, unknown>) => {
     Object.assign(run, patch);
     await redis.set(`sim:run:${id}`, JSON.stringify(run), 'EX', 7 * 86400);
   };
   const poll = setInterval(async () => {
     const c = await redis.get(`sim:control:${id}`).catch(() => null);
+    if (stopping || ended) return;
     if (c === 'pause' && !control.paused) { control.paused = true; await save({ status: 'paused' }); }
-    if (c === 'resume' && control.paused) { control.paused = false; await save({ status: 'running' }); await redis.del(`sim:control:${id}`); }
-    if (c === 'stop') { control.stopped = true; control.paused = false; }
+    if (c === 'resume' && control.paused) { control.paused = false; await save({ status: 'running' }); }
+    if (c === 'stop') { stopping = control.stopped = true; control.paused = false; await save({ status: 'stopping' }); }
   }, 400);
   const admin = (await pool.query(`select id from users where role='ADMIN' order by created_at limit 1`)).rows[0];
   await save({ status: 'running', started_at: new Date().toISOString() });
@@ -43,11 +46,13 @@ const worker = new Worker(QUEUE.sim, async (job) => {
     }, (m) => {
       const msg = JSON.stringify({ event: 'metrics', data: m });
       void redis.publish(CH.sim(id), msg);
-      void save({ metrics: m, status: control.paused ? 'paused' : m.phase === 'completed' ? 'completed' : 'running' });
+      void save({ metrics: m, status: stopping ? 'stopping' : control.paused ? 'paused' : m.phase === 'completed' ? 'completed' : 'running' });
     }, control);
+    ended = true;
     await save({ status: control.stopped && result.metrics.phase === 'stopped' ? 'stopped' : 'completed', finished_at: new Date().toISOString(), metrics: result.metrics, report: result });
     await redis.publish(CH.sim(id), JSON.stringify({ event: 'done', data: { status: run.status, metrics: result.metrics } }));
   } catch (err: any) {
+    ended = true;
     logger.error({ err: err?.message, id }, 'simulation failed');
     await save({ status: 'failed', error: err?.message });
     await redis.publish(CH.sim(id), JSON.stringify({ event: 'done', data: { status: 'failed', error: err?.message } }));

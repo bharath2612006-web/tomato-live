@@ -87,8 +87,11 @@ export async function simRoutes(app: FastifyInstance) {
     const { id } = parse(RunParams, req.params);
     const { action } = parse(z.object({ action: z.enum(['pause', 'resume', 'stop']) }), req.body);
     if (!(await redis.exists(`sim:run:${id}`))) throw notFound('Simulation run');
-    await redis.set(`sim:control:${id}`, action, 'EX', 3600);
-    return { id, action };
+    const key = `sim:control:${id}`;
+    const before = await redis.set(key, action, 'EX', 3600, 'GET');
+    if (before !== 'stop' || action === 'stop') return { id, action };
+    await redis.set(key, 'stop', 'EX', 3600); // a stop is final: put it back
+    return { id, action: 'stop' };
   });
 
   app.get('/api/sim/runs/:id/stream', { preHandler: admin, schema: doc({ tags: ['Simulation'], summary: 'Live run metrics (SSE)', params: RunParams }) }, async (req, reply) => {

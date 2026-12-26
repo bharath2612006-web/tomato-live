@@ -103,7 +103,7 @@ export default function SimLab() {
   const streamStatus = useEventStream(runId ? `/api/sim/runs/${runId}/stream` : null, token, (m) => {
     if (m.event === "run") setRun(m.data);
     if (m.event === "metrics") {
-      setRun((r: any) => ({ ...(r ?? {}), metrics: m.data, status: m.data.phase === "completed" ? "completed" : r?.status === "paused" ? "paused" : "running" }));
+      setRun((r: any) => ({ ...(r ?? {}), metrics: m.data, status: m.data.phase === "completed" ? "completed" : r?.status === "paused" || r?.status === "stopping" ? r.status : "running" }));
       setSeries((s) => {
         const pt = { t: m.data.elapsed_s, created: m.data.orders_created, assigned: m.data.orders_assigned, delivered: m.data.orders_delivered, waiting: m.data.waiting_for_capacity };
         // Joined mid-run: prepend the runner's sampled history so the chart covers the whole run.
@@ -119,7 +119,8 @@ export default function SimLab() {
   }, { endOn: ["done"] });
 
   const status: string = run?.status ?? "idle";
-  const active = status === "running" || status === "paused" || status === "queued";
+  const stopping = busy === "stop" || status === "stopping";
+  const active = status === "running" || status === "paused" || status === "queued" || status === "stopping";
   const m = run?.metrics;
 
   async function act(key: string, fn: () => Promise<void>) {
@@ -142,7 +143,9 @@ export default function SimLab() {
   });
   const control = (action: "pause" | "resume" | "stop") => act(action, async () => {
     await api(`/api/sim/runs/${runId}/control`, { token, body: { action } });
-    if (action !== "stop") setRun((r: any) => ({ ...r, status: action === "pause" ? "paused" : "running" }));
+    const next = { pause: "paused", resume: "running", stop: "stopping" }[action];
+    // The end of the run can arrive before the answer to the click.
+    setRun((r: any) => (r?.id !== runId || ["stopped", "completed", "failed"].includes(r.status) ? r : { ...r, status: next }));
   });
   const reset = () => act("reset", async () => {
     const r = await api("/api/sim/reset", { token, body: {} });
@@ -229,10 +232,10 @@ export default function SimLab() {
                   <>
                     <StackItem size="fill">
                       {status === "paused"
-                        ? <Button variant="primary" size="lg" width="100%" label="Resume" isDisabled={!!busy} onClick={() => control("resume")} />
-                        : <Button size="lg" width="100%" label="Pause" isDisabled={!!busy || status === "queued"} onClick={() => control("pause")} />}
+                        ? <Button variant="primary" size="lg" width="100%" label="Resume" isDisabled={!!busy || stopping} onClick={() => control("resume")} />
+                        : <Button size="lg" width="100%" label="Pause" isDisabled={!!busy || stopping || status === "queued"} onClick={() => control("pause")} />}
                     </StackItem>
-                    <Button variant="destructive" size="lg" label="Stop" isDisabled={!!busy} onClick={() => control("stop")} />
+                    <Button variant="destructive" size="lg" label={stopping ? "Stopping" : "Stop"} isDisabled={!!busy || stopping} onClick={() => control("stop")} />
                   </>
                 )}
               </HStack>

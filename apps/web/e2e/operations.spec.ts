@@ -60,3 +60,17 @@ test("the color mode survives a reload without a flash of the other mode", async
   const html = await (await page.request.get("/ops/system")).text();
   expect(html).toContain('data-theme="dark"'); // the server already renders the chosen mode
 });
+
+test("simulation lab: the first click on Stop is shown at once and ends the run", async ({ page }) => {
+  const errors = await adminPage(page, "/ops/sim");
+  await page.getByRole("radio", { name: "Rider shortage" }).click();
+  await page.getByRole("button", { name: "Start simulation" }).click();
+  await expect(page.getByText("Running", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(3000); // some orders are in the kitchen
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stopping" })).toBeDisabled({ timeout: 1000 });
+  await expect(page.getByRole("button", { name: "Pause" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Start simulation" })).toBeVisible({ timeout: 4000 });
+  await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
