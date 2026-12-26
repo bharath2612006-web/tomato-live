@@ -49,7 +49,7 @@ and [runs at real speeds, with failures and over a longer time](docs/performance
 
 ## Feature status
 
-Checked on 26 December 2026: all 418 server tests pass, and 20 of the 21 browser tests. The other one needs a late order,
+Checked on 26 December 2026: all 420 server tests pass, and 20 of the 21 browser tests. The other one needs a late order,
 so it is skipped on a new database.
 
 | Requirement | Status | Checked by |
@@ -258,7 +258,7 @@ tests, documentation and interface.
 | 22 Dec | Claude Opus 5.5 | Simulator and kitchen fixes, screenshots |
 | 23 Dec | Claude Opus 5.6 | Road routes, sessions, overload handling, several instances, new interface, `ARCHITECTURE.md` |
 | 24 Dec | Claude Opus 5.6 | Stricter support checks, stuck orders, late payments, Google sign-in, second audit, load scenarios, CI |
-| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README, deployment, riders that keep moving in a background tab, shortest routes, dispatch after a database outage, stopping a simulation at once |
+| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README, deployment, riders that keep moving in a background tab, shortest routes, dispatch after a database outage, stopping a simulation at once, arrival times that keep up with fast riders |
 
 Other tools: Watermelon UI (first interface, since replaced) and Astryx (current interface).
 

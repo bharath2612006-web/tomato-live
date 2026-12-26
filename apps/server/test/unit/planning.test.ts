@@ -95,6 +95,23 @@ describe('ETA', () => {
     const prev = new Date(new Date(next.eta_at!).getTime() + 10_000).toISOString();
     expect(smoothEta(prev, next.stage, next, now).eta_at).toBe(prev);
   });
+  it('moves only halfway to a new estimate that is a little different', () => {
+    const next = computeEta({ ...base, status: 'READY', rider: { ...A, last_seen: new Date(now).toISOString() } });
+    const at = Date.parse(next.eta_at!);
+    expect(Date.parse(smoothEta(new Date(at + 2 * 60_000).toISOString(), next.stage, next, now).eta_at!)).toBe(at + 60_000);
+  });
+  it('keeps up with a fast rider: at the door it does not promise more minutes', () => {
+    let shown = new Date(now + 15 * 60_000).toISOString();
+    for (let ping = 0; ping <= 4; ping++) {
+      const at = now + ping * 5000;
+      const next = computeEta({ ...base, now: at, status: 'PICKED_UP', rider: { ...off(A, 1000 * ping, 0), last_seen: new Date(at).toISOString() } });
+      const eta = smoothEta(shown, next.stage, next, at);
+      const left = (iso: string) => (Date.parse(iso) - at) / 60_000;
+      expect(left(eta.eta_at!), `after ping ${ping}`).toBeLessThanOrEqual(left(next.eta_at!) * 1.2 + 0.5);
+      shown = eta.eta_at!;
+      if (ping === 4) expect(eta).toMatchObject({ remaining_m: 0, eta_minutes: 1 });
+    }
+  });
 });
 
 describe('surge decision', () => {

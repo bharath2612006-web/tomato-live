@@ -104,8 +104,10 @@ export function humanAge(s: number) {
 }
 
 /**
- * Damp jitter between successive pings: ignore sub-30s wobble, and move at
- * most halfway toward a new estimate unless the stage changed.
+ * Damp jitter between successive pings: ignore sub-30s wobble, and move only
+ * halfway toward a new estimate unless the stage changed. What is shown stays
+ * within a fifth of the time left (at least 30 s) of the new estimate, so it
+ * keeps up with a fast rider and is not minutes behind at the door.
  */
 export function smoothEta(prevIso: string | null, prevStage: string | null, next: Eta, now = Date.now()): Eta {
   if (!prevIso || !next.eta_at || prevStage !== next.stage) return next;
@@ -114,6 +116,7 @@ export function smoothEta(prevIso: string | null, prevStage: string | null, next
   if (prev < now) return next;
   const delta = cur - prev;
   if (Math.abs(delta) < 30_000) return { ...next, eta_at: prevIso, eta_minutes: Math.max(1, Math.round((prev - now) / 60_000)) };
-  const smoothed = prev + delta * 0.5;
+  const slack = Math.max(30_000, (cur - now) * 0.2);
+  const smoothed = Math.min(cur + slack, Math.max(cur - slack, prev + delta * 0.5));
   return { ...next, eta_at: new Date(smoothed).toISOString(), eta_minutes: Math.max(1, Math.round((smoothed - now) / 60_000)) };
 }
