@@ -38,7 +38,7 @@ const useGoogle = (page: Page, token: string) => page.route("https://accounts.go
 test("a new person signs in with Google, gets an account and orders", async ({ page, request }) => {
   await useGoogle(page, idToken(`${randomUUID()}@gmail.com`, "Meera Iyer"));
   await page.goto("/");
-  await page.getByRole("link", { name: "use your own account" }).click();
+  await page.getByRole("link", { name: "Create your own account" }).click();
   await page.getByRole("button", { name: "Continue with Google" }).click();
   await expect(page).toHaveURL(/\/customer$/);
   await page.getByRole("button", { name: "Account and display" }).click();
@@ -57,7 +57,7 @@ test("an existing account is connected with its password, once", async ({ page, 
   const reg = await (await request.post(`${API}/api/auth/register`, { data: { email, password: "longpassword", name: "Kiran" } })).json();
   await useGoogle(page, idToken(email, "Kiran G"));
   const signedInAs = () => page.evaluate(() => JSON.parse(localStorage.getItem("tomato.sessions.v1") ?? "{}").CUSTOMER?.user.id);
-  await page.goto("/signin");
+  await page.goto("/signup");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   await expect(page.getByRole("heading", { name: "Connect Google" })).toBeVisible();
   await expect(page.getByText(email)).toBeVisible();

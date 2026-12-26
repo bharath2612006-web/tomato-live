@@ -22,7 +22,7 @@ is left out when there isn't enough data for one.
 | Rider | `ravi@demo.tomato.live` | `/rider` |
 | Admin | `admin@demo.tomato.live` | `/ops` |
 
-The account menu switches between them. [`docs/demo-guide.md`](docs/demo-guide.md) is a five-minute tour.
+The account menu switches between them. You can also create your own customer account at `/signup`. [`docs/demo-guide.md`](docs/demo-guide.md) is a five-minute tour.
 
 ## Results
 
@@ -49,7 +49,7 @@ and [runs at real speeds, with failures and over a longer time](docs/performance
 
 ## Feature status
 
-Checked on 26 December 2026: all 420 server tests pass, and 20 of the 21 browser tests. The other one needs a late order,
+Checked on 26 December 2026: all 420 server tests pass, and 23 of the 24 browser tests. The other one needs a late order,
 so it is skipped on a new database.
 
 | Requirement | Status | Checked by |
@@ -66,6 +66,7 @@ so it is skipped on a new database.
 | Bonus: two orders on one route | ✅ | `route-planner.test.ts`, `candidates.test.ts` |
 | Bonus: surge-aware search | ✅ | `surge.test.ts` |
 | Bonus: rate limiting | ✅ | `security.test.ts`, `limits.test.ts` |
+| Extra: customers create their own account on the website | ✅ | `sign-up.spec.ts` |
 | Extra: Google sign-in for customers | 🟡 Tested with a stand-in, not with a real Google account | `google.test.ts` |
 | Public deployment | ✅ One AWS server in Sydney with HTTPS | `scripts/smoke-test.mjs` on the live link: 24 checks passed, 1 skipped (it needs the admin password). The same 10 rules, run directly in the live database, found 0 violations |
 
@@ -258,7 +259,7 @@ tests, documentation and interface.
 | 22 Dec | Claude Opus 5.5 | Simulator and kitchen fixes, screenshots |
 | 23 Dec | Claude Opus 5.6 | Road routes, sessions, overload handling, several instances, new interface, `ARCHITECTURE.md` |
 | 24 Dec | Claude Opus 5.6 | Stricter support checks, stuck orders, late payments, Google sign-in, second audit, load scenarios, CI |
-| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README, deployment, riders that keep moving in a background tab, shortest routes, dispatch after a database outage, stopping a simulation at once, arrival times that keep up with fast riders |
+| 26 Dec | Claude Opus 5.6 | Support answers for more kinds of question, on-time accepts, placement of test actors, shorter README, deployment, riders that keep moving in a background tab, shortest routes, dispatch after a database outage, stopping a simulation at once, arrival times that keep up with fast riders, a sign-up form |
 
 Other tools: Watermelon UI (first interface, since replaced) and Astryx (current interface).
 

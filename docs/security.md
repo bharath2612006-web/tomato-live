@@ -136,6 +136,7 @@ Therefore an evaluation deployment must:
 - Demo accounts share one documented password and are meant only for local and
   evaluation deployments with isolated data.
 - Registering with a password doesn't verify the email address. Google sign-in does.
+- There's no password reset. No emails are sent at all.
 - An ID token isn't bound to one page load (no nonce), so a stolen one works until it expires, about an hour.
 - There's no per-user audit log of admin reads, only of state changes.
 - While Redis is unavailable, limits are counted per API process, so several processes together allow more.

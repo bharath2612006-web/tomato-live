@@ -15,6 +15,8 @@ type Ctx = {
   logout: (role: Role) => void;
   /** Signs in, or creates the customer account. `password` connects Google to an existing account. */
   google: (credential: string, password?: string) => Promise<Session>;
+  /** Creates a customer account and signs in to it. */
+  register: (name: string, email: string, password: string) => Promise<Session>;
 };
 
 const SessionContext = createContext<Ctx | null>(null);
@@ -44,13 +46,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [start]);
   const google = useCallback(async (credential: string, password?: string) => start(await api("/api/auth/google", { body: { credential, password } })), [start]);
+  const register = useCallback(async (name: string, email: string, password: string) => start(await api("/api/auth/register", { body: { name, email, password } })), [start]);
   const logout = useCallback((role: Role) => {
     dropSession(role);
     // Ends the session on the server too, so the refresh cookie is worthless even if it was copied.
     void api("/api/auth/logout", { body: { role } }).catch(() => undefined);
   }, []);
 
-  const value = useMemo(() => ({ ready, sessions, login, privateDemos, logout, google }), [ready, sessions, login, privateDemos, logout, google]);
+  const value = useMemo(() => ({ ready, sessions, login, privateDemos, logout, google, register }), [ready, sessions, login, privateDemos, logout, google, register]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 

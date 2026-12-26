@@ -50,7 +50,7 @@ export function AccountMenu() {
         })}
       </DropdownMenuGroup>
       <DropdownMenuDivider />
-      <DropdownMenuItem icon={LogIn} label="Use your own account" onClick={() => router.push("/signin")} />
+      <DropdownMenuItem icon={LogIn} label="Sign in or create an account" onClick={() => router.push("/signin")} />
       <DropdownMenuItem icon={dark ? Sun : Moon} label={dark ? "Light mode" : "Dark mode"} onClick={() => setMode(dark ? "light" : "dark")} />
       {signedIn.length > 0 && <DropdownMenuDivider />}
       {signedIn.length > 0 && (

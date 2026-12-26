@@ -100,8 +100,9 @@ export default function Home() {
                     </HStack>
                   ))}
                 </HStack>
+                <Text>New here? <Link href="/signup">Create your own account</Link></Text>
                 <Text type="supporting">
-                  Demo accounts use the password {DEMO_PASSWORD} and exist only in local and evaluation setups. A public site can keep the Operations password private. Or <Link href="/signin" type="supporting">use your own account</Link>.{" "}
+                  Demo accounts use the password {DEMO_PASSWORD} and exist only in local and evaluation setups. A public site can keep the Operations password private.{" "}
                   <Link href={`${API_URL}/docs`} target="_blank" type="supporting">API docs</Link>, <Link href="/food/CREDITS.md" target="_blank" type="supporting">photo credits</Link>
                 </Text>
               </VStack>
